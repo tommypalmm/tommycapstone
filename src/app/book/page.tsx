@@ -2,12 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Empty, ErrorBox, Flash, param, type SearchParams } from "@/components/ui";
 import { availableSlots, goLiveIssues, selfServeWindow, type Slot } from "@/lib/availability";
-import { consentText } from "@/lib/bookings";
+import { consentText, DEPOSIT_HOLD_MIN, depositApplies } from "@/lib/bookings";
 import { CalendarUnavailableError } from "@/lib/calendar";
 import { one, query } from "@/lib/db";
 import { money } from "@/lib/format";
 import { addDaysYmd, formatDateTime, formatDay, formatTime, ymdInTz } from "@/lib/time";
 import type { Account, Service } from "@/lib/types";
+import { reportDeposit } from "./actions";
 import { BookingForm } from "./BookingForm";
 import { accountBySlug, bookUrl, CARRY, MetaPixel } from "./shared";
 
@@ -68,13 +69,74 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
   // Done
   const doneToken = param(sp, "done");
   if (doneToken) {
-    const b = await one<{ start_time: Date; service: string; dog: string | null; consent: boolean; deposit_cents: number }>(
-      `SELECT b.start_time, s.name AS service, d.name AS dog, c.sms_consent AS consent, s.deposit_cents
+    const b = await one<{
+      start_time: Date;
+      created_at: Date;
+      status: string;
+      service: string;
+      dog: string | null;
+      consent: boolean;
+      deposit_cents: number;
+      deposit_status: string | null;
+    }>(
+      `SELECT b.start_time, b.created_at, b.status, s.name AS service, d.name AS dog, c.sms_consent AS consent,
+         b.deposit_cents, b.deposit_status
        FROM bookings b JOIN services s ON s.id = b.service_id JOIN clients c ON c.id = b.client_id LEFT JOIN dogs d ON d.id = b.dog_id
        WHERE b.manage_token = $1 AND b.account_id = $2`,
       [doneToken, account.id],
     );
     if (!b) notFound();
+
+    // The hold ran out before the client said they paid.
+    if (b.status === "cancelled" && b.deposit_status === "awaiting") {
+      return (
+        <Shell account={account} embed={embed}>
+          <div className="card">
+            <ErrorBox title="This time is no longer held.">
+              We held it for {DEPOSIT_HOLD_MIN} minutes for the down payment. Please pick a time and book again.
+            </ErrorBox>
+            <Link className="btn block" href={bookUrl(carry)}>
+              Book again
+            </Link>
+          </div>
+        </Shell>
+      );
+    }
+
+    // Step 4: down payment through the owner's own payment link (0007).
+    if (b.status === "pending" && b.deposit_status === "awaiting") {
+      const heldUntil = new Date(new Date(b.created_at).getTime() + DEPOSIT_HOLD_MIN * 60_000);
+      return (
+        <Shell account={account} embed={embed}>
+          <h2>Almost done: pay your down payment</h2>
+          <Flash sp={sp} />
+          <div className="card">
+            <p>
+              <strong>{b.service}</strong>
+              {b.dog && ` for ${b.dog}`}
+            </p>
+            <p>{formatDateTime(new Date(b.start_time), tz)}</p>
+            <p>
+              {account.business_name} asks for a <strong>{money(b.deposit_cents)}</strong> down payment to hold this time.
+              {account.deposit_policy && ` ${account.deposit_policy}`}
+            </p>
+            <p className="muted small">We&apos;re holding this time until {formatTime(heldUntil, tz)}.</p>
+            <a className="btn block" href={`/pay/start/${doneToken}`} target="_blank" rel="noopener">
+              Pay {money(b.deposit_cents)} down payment
+            </a>
+            <p className="muted small">
+              The payment page opens in a new tab. When you&apos;re done you&apos;ll come back here, or tap the button below.
+            </p>
+            <form action={reportDeposit}>
+              <input type="hidden" name="token" value={doneToken} />
+              {Object.entries(carry).map(([k, v]) => v && <input key={k} type="hidden" name={k} value={v} />)}
+              <button className="btn secondary block">I&apos;ve paid</button>
+            </form>
+          </div>
+        </Shell>
+      );
+    }
+
     return (
       <Shell account={account} embed={embed}>
         <MetaPixel pixelId={account.meta_pixel_id} event="Schedule" />
@@ -87,9 +149,9 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
             {b.dog && ` for ${b.dog}`}
           </p>
           <p>{formatDateTime(new Date(b.start_time), tz)}</p>
-          {b.deposit_cents > 0 && (
+          {b.deposit_status === "reported_paid" && (
             <p className="small">
-              A {money(b.deposit_cents)} deposit applies. {account.deposit_policy ?? `${account.business_name} will follow up about it.`}
+              Your {money(b.deposit_cents)} down payment is noted. You&apos;re good!
             </p>
           )}
           <p className="muted small">
@@ -126,7 +188,7 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
                   </div>
                   <div className="muted small">
                     {s.type === "training" ? "Training" : "Grooming"} · {s.duration_min} min
-                    {s.deposit_cents > 0 && ` · ${money(s.deposit_cents)} deposit`}
+                    {depositApplies(account, s) && ` · ${money(s.deposit_cents)} down payment`}
                   </div>
                 </Link>
               </li>
@@ -152,9 +214,13 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
           <br />
           <span className="muted">{formatDateTime(start, tz)}</span>
         </h2>
-        {(account.cancellation_policy || account.deposit_policy || service.deposit_cents > 0) && (
+        {(account.cancellation_policy || account.refund_policy || depositApplies(account, service)) && (
           <div className="card small">
-            {service.deposit_cents > 0 && <p>Deposit: {money(service.deposit_cents)}. {account.deposit_policy}</p>}
+            {depositApplies(account, service) && (
+              <p>
+                Down payment: {money(service.deposit_cents)}, paid on the next step. {account.deposit_policy}
+              </p>
+            )}
             {account.cancellation_policy && <p>Cancellation: {account.cancellation_policy}</p>}
             {account.refund_policy && <p>Refunds: {account.refund_policy}</p>}
           </div>
@@ -167,7 +233,7 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
             date,
           }}
           consentText={consentText(account.business_name)}
-          submitLabel="Confirm booking"
+          submitLabel={depositApplies(account, service) ? "Continue to down payment" : "Confirm booking"}
         />
       </Shell>
     );

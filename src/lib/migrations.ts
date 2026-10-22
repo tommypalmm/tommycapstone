@@ -199,4 +199,20 @@ CREATE TABLE slot_attempts (
 CREATE INDEX slot_attempts_slot ON slot_attempts (staff_id, start_time);
 `,
   },
+  {
+    id: "0004_down_payments_and_cancellations",
+    sql: `
+-- Founder decision (0007): clients and owners can cancel up to the appointment by default.
+-- Owners can still set a cutoff. Accounts still on the old 24h default move to 0.
+ALTER TABLE accounts ALTER COLUMN cancel_cutoff_hours SET DEFAULT 0;
+UPDATE accounts SET cancel_cutoff_hours = 0 WHERE cancel_cutoff_hours = 24;
+
+-- Down payments through the owner's own external payment link (0007).
+ALTER TABLE accounts ADD COLUMN deposit_link text;
+ALTER TABLE bookings
+  ADD COLUMN deposit_cents int NOT NULL DEFAULT 0,
+  ADD COLUMN deposit_status text,                 -- null (none) | awaiting | reported_paid
+  ADD COLUMN deposit_reported_at timestamptz;
+`,
+  },
 ];

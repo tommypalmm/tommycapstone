@@ -1,7 +1,7 @@
 import { freeStaffAt, goLiveIssues, selfServeWindow, staffIsFree } from "./availability";
 import { createCalendarEvent, deleteCalendarEvent } from "./calendar";
-import { isUniqueViolation, one, query, tx } from "./db";
-import { token } from "./format";
+import { isUniqueViolation, one, query, tx, type Querier } from "./db";
+import { appUrl, token } from "./format";
 import { normalizePhone } from "./phone";
 import { hasFeature } from "./plans";
 import { sendSms } from "./sms";
@@ -17,6 +17,33 @@ export function consentText(businessName: string): string {
 export const SLOT_TAKEN_MSG = "Sorry, that time was just taken by someone else. Please pick another time and try again.";
 
 export type Source = "organic" | "meta" | "referral" | "rebook" | "owner";
+
+/** How long an unpaid down-payment booking holds its slot before it's released. */
+export const DEPOSIT_HOLD_MIN = 30;
+
+/** A down payment applies when the owner turned it on for the service and set a payment link (0007). */
+export function depositApplies(account: Account, service: Service): boolean {
+  return service.requires_deposit && service.deposit_cents > 0 && Boolean(account.deposit_link);
+}
+
+type Q = { query: Querier["query"] };
+
+/** Confirmation now, and the 24h reminders for the client and the owner. */
+async function scheduleConfirmedJobs(q: Q, b: Booking) {
+  await q.query(
+    "INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at) VALUES ($1, $2, $3, 'confirmation', now()) ON CONFLICT DO NOTHING",
+    [b.account_id, b.id, b.client_id],
+  );
+  const reminderAt = new Date(new Date(b.start_time).getTime() - 24 * 3600_000);
+  if (reminderAt.getTime() > Date.now()) {
+    for (const kind of ["reminder", "owner_reminder"]) {
+      await q.query(
+        "INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+        [b.account_id, b.id, b.client_id, kind, reminderAt],
+      );
+    }
+  }
+}
 
 export function sourceFrom(params: { src?: string; utm_source?: string; ref?: string }): Source {
   const s = (params.src ?? params.utm_source ?? "").toLowerCase();
@@ -160,21 +187,26 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
           [client.id, dogName, a.dog.breed?.trim() || null, a.dog.size?.trim() || null],
         );
       }
+      // An online booking that needs a down payment holds the slot as "pending" until the client
+      // pays through the owner's link. Owner/staff bookings are never held.
+      const deposit = a.selfServe && depositApplies(account, service);
       const [b] = await q.query<Booking>(
-        `INSERT INTO bookings (account_id, client_id, dog_id, service_id, staff_id, start_time, end_time, status, source, price_cents, manage_token)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'confirmed', $8, $9, $10) RETURNING *`,
-        [account.id, client.id, dog.id, service.id, staffId, a.start, end, a.source, service.price_cents, token()],
+        `INSERT INTO bookings (account_id, client_id, dog_id, service_id, staff_id, start_time, end_time, status, source,
+           price_cents, manage_token, deposit_cents, deposit_status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+        [
+          account.id, client.id, dog.id, service.id, staffId, a.start, end, deposit ? "pending" : "confirmed", a.source,
+          service.price_cents, token(), deposit ? service.deposit_cents : 0, deposit ? "awaiting" : null,
+        ],
       );
-      await q.query(
-        "INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at) VALUES ($1, $2, $3, 'confirmation', now()) ON CONFLICT DO NOTHING",
-        [account.id, b.id, client.id],
-      );
-      const reminderAt = new Date(a.start.getTime() - 24 * 3600_000);
-      if (reminderAt.getTime() > Date.now()) {
+      if (deposit) {
         await q.query(
-          "INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at) VALUES ($1, $2, $3, 'reminder', $4) ON CONFLICT DO NOTHING",
-          [account.id, b.id, client.id, reminderAt],
+          `INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at)
+           VALUES ($1, $2, $3, 'deposit_expire', now() + $4 * interval '1 minute') ON CONFLICT DO NOTHING`,
+          [account.id, b.id, client.id, DEPOSIT_HOLD_MIN],
         );
+      } else {
+        await scheduleConfirmedJobs(q, b);
       }
       return b;
     });
@@ -197,7 +229,39 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
   }
 }
 
-export async function cancelBooking(booking: Booking, by: "client" | "team") {
+/**
+ * The client says they paid the down payment (back from the owner's payment link, or "I've paid").
+ * The platform can't see the payment, so it's recorded as reported, not verified (0007).
+ */
+export async function confirmDeposit(manageToken: string): Promise<"confirmed" | "already" | "expired" | "missing"> {
+  const b = await tx(async (q) => {
+    const [row] = await q.query<Booking>(
+      `UPDATE bookings SET status = 'confirmed', deposit_status = 'reported_paid', deposit_reported_at = now()
+       WHERE manage_token = $1 AND status = 'pending' AND deposit_status = 'awaiting' RETURNING *`,
+      [manageToken],
+    );
+    if (!row) return null;
+    await q.query("UPDATE jobs SET status = 'cancelled', done_at = now() WHERE booking_id = $1 AND kind = 'deposit_expire' AND status = 'pending'", [
+      row.id,
+    ]);
+    await scheduleConfirmedJobs(q, row);
+    return row;
+  });
+  if (b) {
+    if (jobsRunHere()) after(() => runDueJobs().catch((e) => console.error("[jobs] immediate run failed:", e)));
+    return "confirmed";
+  }
+  const existing = await one<Booking>("SELECT * FROM bookings WHERE manage_token = $1", [manageToken]);
+  if (!existing) return "missing";
+  return existing.status === "cancelled" ? "expired" : "already";
+}
+
+/**
+ * Cancels a booking and reopens the slot. Whoever didn't cancel gets a text: the owner when the
+ * client cancels, the client when the owner or staff cancel (0007). "system" (an unpaid down-payment
+ * hold running out) texts nobody.
+ */
+export async function cancelBooking(booking: Booking, by: "client" | "team" | "system") {
   const updated = await one<Booking>(
     "UPDATE bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1 AND status IN ('pending','confirmed') RETURNING *",
     [booking.id],
@@ -224,6 +288,24 @@ export async function cancelBooking(booking: Booking, by: "client" | "team") {
         account,
         to: account.phone,
         body: `${info.client} cancelled ${info.service}${info.dog ? ` for ${info.dog}` : ""} on ${formatDateTime(new Date(booking.start_time), account.timezone)}. The slot is open again.`,
+      });
+    }
+  }
+
+  if (by === "team" && new Date(booking.start_time).getTime() > Date.now()) {
+    const account = await one<Account>("SELECT * FROM accounts WHERE id = $1", [booking.account_id]);
+    const info = await one<{ client_id: string; phone_e164: string; sms_consent: boolean; sms_opted_out_at: Date | null; service: string }>(
+      `SELECT c.id AS client_id, c.phone_e164, c.sms_consent, c.sms_opted_out_at, s.name AS service FROM bookings b
+       JOIN clients c ON c.id = b.client_id JOIN services s ON s.id = b.service_id WHERE b.id = $1`,
+      [booking.id],
+    );
+    // S4: no consent, no texts. STOP is honored.
+    if (account && info?.sms_consent && !info.sms_opted_out_at) {
+      await sendSms({
+        account,
+        to: info.phone_e164,
+        clientId: info.client_id,
+        body: `${account.business_name}: Your ${info.service} on ${formatDateTime(new Date(booking.start_time), account.timezone)} was cancelled. To book again: ${appUrl()}/book?b=${account.slug}`,
       });
     }
   }

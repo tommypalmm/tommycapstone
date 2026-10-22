@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { createBooking, sourceFrom } from "@/lib/bookings";
+import { confirmDeposit, createBooking, sourceFrom } from "@/lib/bookings";
 import { one } from "@/lib/db";
 import { str, withMsg } from "@/lib/format";
 import type { Service } from "@/lib/types";
@@ -41,4 +41,18 @@ export async function submitBooking(_prev: { error?: string }, form: FormData): 
     return { error: result.error };
   }
   redirect(bookUrl(carry, { done: result.booking.manage_token }));
+}
+
+/** "I've paid" on the down-payment step. The payment itself happens on the owner's own link. */
+export async function reportDeposit(form: FormData) {
+  const carry = {
+    b: str(form.get("b")),
+    src: str(form.get("src")) || undefined,
+    utm_source: str(form.get("utm_source")) || undefined,
+    ref: str(form.get("ref")) || undefined,
+    embed: str(form.get("embed")) || undefined,
+  };
+  const token = str(form.get("token"));
+  await confirmDeposit(token);
+  redirect(bookUrl(carry, { done: token }));
 }

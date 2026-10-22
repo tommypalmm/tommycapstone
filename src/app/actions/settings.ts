@@ -93,6 +93,21 @@ export async function savePolicies(form: FormData) {
   done(SETTINGS, "Policies saved.");
 }
 
+export async function saveDeposits(form: FormData) {
+  const { account } = await requireOwner();
+  const raw = str(form.get("deposit_link"));
+  const link = raw && !/^https?:\/\//i.test(raw) ? `https://${raw}` : raw;
+  if (link) {
+    let ok = false;
+    try {
+      ok = new URL(link).protocol === "https:";
+    } catch {}
+    if (!ok) fail(SETTINGS, "Payment link must be a web address starting with https://.");
+  }
+  await query("UPDATE accounts SET deposit_link = $1 WHERE id = $2", [link || null, account.id]);
+  done(SETTINGS, link ? "Down payment link saved." : "Down payment link removed. Down payments are off.");
+}
+
 export async function saveIntegrations(form: FormData) {
   const { account } = await requireOwner();
   const fromRaw = str(form.get("twilio_from_number"));
@@ -123,7 +138,9 @@ function readService(form: FormData) {
   if (type !== "grooming" && type !== "training") return "Pick grooming or training.";
   if (!duration || duration < 5 || duration > 24 * 60) return "Duration must be between 5 and 1440 minutes.";
   if (price === null) return "Price must be a number, like 65 or 65.00.";
-  if (deposit === null) return "Deposit must be a number.";
+  const requiresDeposit = form.get("requires_deposit") !== null;
+  if (deposit === null) return "Down payment must be a number, like 25 or 25.00.";
+  if (requiresDeposit && deposit <= 0) return "Enter a down payment amount, or turn off Require a down payment.";
   if (cycle !== null && (cycle < 1 || cycle > 365)) return "Rebook cycle must be between 1 and 365 days.";
   return {
     name,
@@ -131,7 +148,7 @@ function readService(form: FormData) {
     size_tier: str(form.get("size_tier")) || null,
     duration,
     price,
-    requires_deposit: deposit > 0,
+    requires_deposit: requiresDeposit,
     deposit,
     cycle,
     active: form.get("active") !== null,

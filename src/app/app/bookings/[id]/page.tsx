@@ -18,6 +18,8 @@ interface Detail {
   price_cents: number;
   manage_token: string;
   external_event_id: string | null;
+  deposit_cents: number;
+  deposit_status: string | null;
   client_id: string;
   client_name: string;
   phone_e164: string;
@@ -89,6 +91,21 @@ export default async function BookingDetail({ params, searchParams }: { params: 
           Source: {b.source} · Texts: {b.sms_opted_out_at ? "opted out (STOP)" : b.sms_consent ? "opted in" : "no consent"}
           {b.external_event_id && " · on Google Calendar"}
         </p>
+        {b.deposit_status && (
+          <p className="small">
+            Down payment {money(b.deposit_cents)}:{" "}
+            {b.deposit_status === "reported_paid" ? (
+              <strong>client reported paid</strong>
+            ) : b.status === "cancelled" ? (
+              "not paid in time, so the hold was released"
+            ) : (
+              <strong>waiting for the client to pay</strong>
+            )}
+            {b.deposit_status === "reported_paid" && (
+              <span className="muted"> · check your payment account to confirm it arrived</span>
+            )}
+          </p>
+        )}
         <div className="row" style={{ marginTop: 12 }}>
           {b.status !== "completed" && b.status !== "cancelled" && <StatusButton id={b.id} status="completed" label="Mark completed" />}
           {open && <StatusButton id={b.id} status="no_show" label="No-show" />}

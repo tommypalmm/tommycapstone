@@ -1,8 +1,9 @@
+import { cancelBooking } from "./bookings";
 import { one, query } from "./db";
 import { appUrl } from "./format";
 import { sendSms } from "./sms";
 import { formatDateTime } from "./time";
-import type { Account } from "./types";
+import type { Account, Booking } from "./types";
 
 // Idempotent scheduled work. Each job is claimed atomically (FOR UPDATE SKIP
 // LOCKED), so a reminder fires once even if two tickers overlap. Failed sends
@@ -15,7 +16,7 @@ interface JobRow {
   account_id: string;
   booking_id: string | null;
   client_id: string | null;
-  kind: "confirmation" | "reminder" | "rebook" | "review" | "notes_link";
+  kind: "confirmation" | "reminder" | "owner_reminder" | "deposit_expire" | "rebook" | "review" | "notes_link";
   attempts: number;
 }
 
@@ -69,6 +70,9 @@ function messageFor(job: JobRow, ctx: Ctx, extra: { notesToken?: string }): stri
       return `Hi ${client.name.split(" ")[0]}, it's about time for ${dog}'s next ${booking!.service} at ${biz}. Book here: ${base}/book?b=${account.slug}&service=${booking!.service_id}&src=rebook`;
     case "notes_link":
       return extra.notesToken ? `${biz}: notes and homework from ${dog}'s session: ${base}/n/${extra.notesToken}` : null;
+    case "owner_reminder":
+    case "deposit_expire":
+      return null; // handled before the client checks in handle()
   }
 }
 
@@ -77,6 +81,27 @@ async function handle(job: JobRow): Promise<Outcome> {
   if (!ctx) return { status: "cancelled", reason: "Client or account no longer exists" };
   const { account, client, booking } = ctx;
   if (account.status !== "active") return { status: "cancelled", reason: "Account closed" };
+
+  // These two aren't texts to the client, so client consent doesn't apply.
+  if (job.kind === "deposit_expire") {
+    const b = await one<Booking>("SELECT * FROM bookings WHERE id = $1", [job.booking_id]);
+    if (!b || b.status !== "pending" || b.deposit_status !== "awaiting") return { status: "skipped", reason: "Down payment already reported" };
+    await cancelBooking(b, "system");
+    return { status: "sent", reason: "Unpaid down-payment hold released" };
+  }
+  if (job.kind === "owner_reminder") {
+    if (!booking || booking.status !== "confirmed") return { status: "skipped", reason: "Booking no longer confirmed" };
+    if (!account.phone) return { status: "skipped", reason: "No owner mobile in Settings" };
+    const when = formatDateTime(new Date(booking.start_time), account.timezone);
+    const res = await sendSms({
+      account,
+      to: account.phone,
+      body: `PetProOS reminder: ${client.name} has ${booking.service}${booking.dog ? ` for ${booking.dog}` : ""} on ${when}.`,
+      jobId: job.id,
+    });
+    if (res.ok) return { status: "sent" };
+    return job.attempts >= MAX_ATTEMPTS ? { status: "failed", reason: res.error! } : { status: "retry", reason: res.error! };
+  }
   // S4: no consent, no texts. STOP is honored.
   if (!client.sms_consent) return { status: "skipped", reason: "No SMS consent" };
   if (client.sms_opted_out_at) return { status: "skipped", reason: "Client replied STOP" };

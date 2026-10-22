@@ -34,8 +34,12 @@ function ServiceFields({ s }: { s?: Service }) {
           <input id={`price-${id}`} name="price" inputMode="decimal" defaultValue={s ? (s.price_cents / 100).toFixed(2) : ""} />
         </div>
         <div>
-          <label htmlFor={`dep-${id}`}>Deposit ($, optional)</label>
-          <input id={`dep-${id}`} name="deposit" inputMode="decimal" defaultValue={s?.deposit_cents ? (s.deposit_cents / 100).toFixed(2) : ""} />
+          <label className="check">
+            <input type="checkbox" name="requires_deposit" defaultChecked={s?.requires_deposit ?? false} /> Require a down payment
+          </label>
+          <label htmlFor={`dep-${id}`}>Down payment ($)</label>
+          <input id={`dep-${id}`} name="deposit" inputMode="decimal" defaultValue={s?.deposit_cents ? (s.deposit_cents / 100).toFixed(2) : ""} placeholder="e.g. 25" />
+          <div className="hint">Clients pay it through your payment link (Settings → Down payments) before the booking is final.</div>
         </div>
         <div>
           <label htmlFor={`cyc-${id}`}>Rebook cycle (days, optional)</label>
@@ -79,6 +83,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Sea
               </span>
               <span className="muted">
                 {s.duration_min} min · {money(s.price_cents)}
+                {s.requires_deposit && s.deposit_cents > 0 && ` · ${money(s.deposit_cents)} down`}
               </span>
             </summary>
             <form action={saveService}>

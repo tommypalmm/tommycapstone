@@ -16,6 +16,7 @@ export interface Account {
   cancel_cutoff_hours: number;
   min_notice_hours: number;
   max_advance_days: number;
+  deposit_link: string | null;
   deposit_policy: string | null;
   refund_policy: string | null;
   cancellation_policy: string | null;
@@ -67,4 +68,6 @@ export interface Booking {
   price_cents: number;
   manage_token: string;
   external_event_id: string | null;
+  deposit_cents: number;
+  deposit_status: "awaiting" | "reported_paid" | null;
 }

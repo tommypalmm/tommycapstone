@@ -3,6 +3,7 @@ import {
   closeAccount,
   saveBusiness,
   saveEssentials,
+  saveDeposits,
   saveIntegrations,
   savePolicies,
 } from "@/app/actions/settings";
@@ -23,6 +24,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const { account } = await requireOwner();
   const services = await query<Service>("SELECT * FROM services WHERE account_id = $1", [account.id]);
   const issues = goLiveIssues(account, services);
+  const depositServices = services.filter((s) => s.active && s.requires_deposit && s.deposit_cents > 0).length;
   const base = appUrl();
   const link = `${base}/book?b=${account.slug}`;
   const snippet = `<script src="${base}/embed.js" data-business="${account.slug}" async></script>`;
@@ -156,6 +158,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
           <div>
             <label htmlFor="cancel_cutoff_hours">Clients can cancel online up to (hours before)</label>
             <input id="cancel_cutoff_hours" name="cancel_cutoff_hours" type="number" min={0} max={168} defaultValue={account.cancel_cutoff_hours} />
+            <div className="hint">0 = clients can cancel right up to the appointment. You can always cancel from a booking.</div>
           </div>
           <div>
             <label htmlFor="default_rebook_days">Default rebook reminder (days after visit)</label>
@@ -170,6 +173,42 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         <label htmlFor="refund_policy">Refund policy</label>
         <textarea id="refund_policy" name="refund_policy" defaultValue={account.refund_policy ?? ""} />
         <button className="block">Save policies</button>
+      </form>
+
+      <form action={saveDeposits} className="card">
+        <h2 style={{ marginTop: 0 }}>Down payments</h2>
+        <p className="muted small">
+          Optional. Turn on <strong>Require a down payment</strong> for a service under{" "}
+          <Link href="/app/settings/services">Services</Link>, and clients pay it through your own payment link before
+          the booking is final.
+        </p>
+        {!account.deposit_link && depositServices > 0 && (
+          <div className="msg error" role="alert">
+            {depositServices} service{depositServices === 1 ? " requires" : "s require"} a down payment, but there&apos;s no
+            payment link yet, so clients can book without paying. Add your link below.
+          </div>
+        )}
+        <label htmlFor="deposit_link">Your payment link</label>
+        <input
+          id="deposit_link"
+          name="deposit_link"
+          type="url"
+          inputMode="url"
+          defaultValue={account.deposit_link ?? ""}
+          placeholder="https://square.link/u/… or https://buy.stripe.com/…"
+        />
+        <div className="hint">A Square, Stripe, PayPal or Venmo payment page. Leave blank to turn down payments off.</div>
+        <p className="small">
+          <strong>Send clients back after they pay:</strong> in your payment link&apos;s settings, set the
+          &ldquo;after payment&rdquo; or &ldquo;redirect&rdquo; address to:
+        </p>
+        <pre className="code">{`${base}/pay/return`}</pre>
+        <p className="muted small">
+          If your payment page can&apos;t send clients back, they tap &ldquo;I&apos;ve paid&rdquo; instead. PetProOS
+          can&apos;t see the payment itself, so check your payment account before the visit. Unpaid bookings let the
+          time go after 30 minutes.
+        </p>
+        <button className="block">Save</button>
       </form>
 
       <form action={saveIntegrations} className="card">

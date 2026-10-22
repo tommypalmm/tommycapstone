@@ -8,7 +8,8 @@ const EXPORTS: Record<string, string> = {
             FROM clients WHERE account_id = $1 ORDER BY name`,
   dogs: `SELECT c.name AS client, c.phone_e164 AS client_phone, d.name, d.breed, d.size, d.notes, d.created_at
          FROM dogs d JOIN clients c ON c.id = d.client_id WHERE c.account_id = $1 ORDER BY c.name, d.name`,
-  bookings: `SELECT b.start_time, b.end_time, b.status, b.source, b.price_cents / 100.0 AS price, s.name AS service,
+  bookings: `SELECT b.start_time, b.end_time, b.status, b.source, b.price_cents / 100.0 AS price,
+               b.deposit_cents / 100.0 AS down_payment, b.deposit_status AS down_payment_status, s.name AS service,
                st.name AS staff, c.name AS client, c.phone_e164 AS client_phone, d.name AS dog, n.notes, n.homework, b.created_at
              FROM bookings b JOIN services s ON s.id = b.service_id JOIN staff st ON st.id = b.staff_id
              JOIN clients c ON c.id = b.client_id LEFT JOIN dogs d ON d.id = b.dog_id LEFT JOIN session_notes n ON n.booking_id = b.id
