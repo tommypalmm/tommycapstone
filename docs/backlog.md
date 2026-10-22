@@ -65,9 +65,10 @@ so that fewer of them no-show and I don't lose a $40–$250 slot.
 **Acceptance criteria**
 - [ ] Given a confirmed booking, when it's 24h out, then the client gets an SMS reminder with time,
       service, and a cancel/reschedule link.
-- [ ] Given a client who cancels from the reminder, when they cancel, then the slot reopens and the
-      owner is notified. (negative / edge)
-- [ ] Every reminder + outcome is logged so no-show rate is measurable without asking me.
+- [ ] Given a client who cancels from the reminder, even inside 24h, when they cancel, then the slot
+      reopens and the owner is notified. When the owner cancels, the client is notified. (negative / edge)
+- [ ] Given a confirmed booking, when it's 24h out, then the owner also gets a reminder text.
+- [ ] Every reminder + outcome is logged.
 
 **Evidence.** `docs/research/grand-prix-scheduler-lessons.md` (observed no-show drop after reminders);
 published per-visit revenue $40–$250. ‹quote: before/after no-show figure›
@@ -173,8 +174,13 @@ to optimize.
 so that clients commit and I protect high-value slots (board-and-train, multi-session).
 
 **Acceptance criteria**
+- [ ] Given a service with "Require a down payment" on and the owner's payment link set, when a client
+      books, then they're sent to that link and the booking is final only after they come back or tap
+      "I've paid", which shows "you're good". Down payments are optional per service (0007).
+- [ ] Given a client who doesn't finish the down payment, when 30 minutes pass, then the slot is released.
+      (negative)
 - [ ] Given a package/deposit service, when a client books, then payment is collected via the owner's
-      chosen processor (Stripe or Square) before the slot is confirmed.
+      chosen processor (Stripe or Square) before the slot is confirmed. (Deferred: Stripe later, 0005 §33.)
 - [ ] Given a failed/declined payment, when the client submits, then the slot is not held and a clear
       retry message shows. (negative)
 
