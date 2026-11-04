@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { confirmDeposit, createBooking, sourceFrom } from "@/lib/bookings";
 import { one } from "@/lib/db";
-import { str, withMsg } from "@/lib/format";
+import { isUuid, str, withMsg } from "@/lib/format";
 import type { Service } from "@/lib/types";
 import { accountBySlug, bookUrl } from "./shared";
 
@@ -21,7 +21,9 @@ export async function submitBooking(_prev: { error?: string }, form: FormData): 
 
   const account = await accountBySlug(carry.b);
   if (!account) redirect("/book");
-  const service = await one<Service>("SELECT * FROM services WHERE id = $1 AND account_id = $2", [serviceId, account.id]);
+  const service = isUuid(serviceId)
+    ? await one<Service>("SELECT * FROM services WHERE id = $1 AND account_id = $2", [serviceId, account.id])
+    : null;
   if (!service) redirect(withMsg(bookUrl(carry), "error", "That service isn't available anymore."));
 
   const result = await createBooking({

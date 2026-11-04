@@ -6,6 +6,11 @@ export function money(cents: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 }
 
+/** True for a well-formed UUID. Check form IDs with this before they reach a uuid column, or Postgres throws a 500. */
+export function isUuid(s: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+}
+
 /** "$45" or "45.50" → cents. */
 export function parseMoney(raw: FormDataEntryValue | null): number | null {
   const s = String(raw ?? "").replace(/[$,\s]/g, "");

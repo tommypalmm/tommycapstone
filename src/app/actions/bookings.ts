@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/auth";
 import { cancelBooking, completeBooking, createBooking, markNoShow } from "@/lib/bookings";
 import { one, query } from "@/lib/db";
-import { str, token, withMsg } from "@/lib/format";
+import { isUuid, str, token, withMsg } from "@/lib/format";
 import { hasFeature } from "@/lib/plans";
 import { zonedToUtc } from "@/lib/time";
 import type { Booking, Service } from "@/lib/types";
@@ -26,6 +26,9 @@ export async function addBooking(form: FormData) {
   const date = str(form.get("date"));
   const time = str(form.get("time"));
   const back = "/app/bookings/new";
+  const staffId = str(form.get("staff"));
+  if (!isUuid(serviceId)) redirect(withMsg(back, "error", "Pick a service."));
+  if (!isUuid(staffId)) redirect(withMsg(back, "error", "Pick a team member."));
   const service = await one<Service>("SELECT * FROM services WHERE id = $1 AND account_id = $2", [serviceId, m.account.id]);
   if (!service) redirect(withMsg(back, "error", "Pick a service."));
   if (!/^\d{4}-\d\d-\d\d$/.test(date) || !/^\d\d:\d\d$/.test(time)) redirect(withMsg(back, "error", "Pick a date and time."));
@@ -34,7 +37,7 @@ export async function addBooking(form: FormData) {
     account: m.account,
     service,
     start: zonedToUtc(date, time, m.account.timezone),
-    staffId: str(form.get("staff")),
+    staffId,
     selfServe: false,
     client: { name: str(form.get("name")), phone: str(form.get("phone")), email: str(form.get("email")) },
     dog: { name: str(form.get("dog_name")), breed: str(form.get("dog_breed")) },
