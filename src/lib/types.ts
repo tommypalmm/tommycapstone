@@ -70,4 +70,5 @@ export interface Booking {
   external_event_id: string | null;
   deposit_cents: number;
   deposit_status: "awaiting" | "reported_paid" | null;
+  refund_status: "owed" | "refunded" | null;
 }

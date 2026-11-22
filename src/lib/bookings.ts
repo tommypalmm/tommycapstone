@@ -1,7 +1,7 @@
 import { freeStaffAt, goLiveIssues, selfServeWindow, staffIsFree } from "./availability";
-import { createCalendarEvent, deleteCalendarEvent } from "./calendar";
+import { CalendarUnavailableError, createCalendarEvent, deleteCalendarEvent } from "./calendar";
 import { isUniqueViolation, one, query, tx, type Querier } from "./db";
-import { appUrl, token } from "./format";
+import { appUrl, money, token } from "./format";
 import { normalizePhone } from "./phone";
 import { hasFeature } from "./plans";
 import { sendSms } from "./sms";
@@ -132,21 +132,27 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
 
   const end = new Date(a.start.getTime() + service.duration_min * 60_000);
 
-  // Pick a staff member who is still free at confirm time.
+  // Pick a staff member who is still free at confirm time. If Google can't be
+  // read we refuse rather than risk a double booking.
   let staffId: string | undefined;
-  if (a.selfServe) {
-    const free = await freeStaffAt(account, service, ymdInTz(a.start, account.timezone), a.start, {
-      selfServe: true,
-      staffId: a.staffId,
-    });
-    staffId = free[0];
-  } else {
-    const staff = await one<Staff>("SELECT * FROM staff WHERE id = $1 AND account_id = $2 AND active", [
-      a.staffId,
-      account.id,
-    ]);
-    if (staff && (await staffIsFree(account, staff, a.start, end))) staffId = staff.id;
-    else if (staff) return { ok: false, error: `${staff.name} already has something at that time.`, taken: true };
+  try {
+    if (a.selfServe) {
+      const free = await freeStaffAt(account, service, ymdInTz(a.start, account.timezone), a.start, {
+        selfServe: true,
+        staffId: a.staffId,
+      });
+      staffId = free[0];
+    } else {
+      const staff = await one<Staff>("SELECT * FROM staff WHERE id = $1 AND account_id = $2 AND active", [
+        a.staffId,
+        account.id,
+      ]);
+      if (staff && (await staffIsFree(account, staff, a.start, end))) staffId = staff.id;
+      else if (staff) return { ok: false, error: `${staff.name} already has something at that time.`, taken: true };
+    }
+  } catch (e) {
+    if (e instanceof CalendarUnavailableError) return { ok: false, error: e.message };
+    throw e;
   }
   if (!staffId) return { ok: false, error: SLOT_TAKEN_MSG, taken: true };
   if (a.selfServe && (await collidingConfirm(staffId, a.start))) {
@@ -261,19 +267,38 @@ export async function confirmDeposit(manageToken: string): Promise<"confirmed" |
  * client cancels, the client when the owner or staff cancel (0007). "system" (an unpaid down-payment
  * hold running out) texts nobody.
  */
-export async function cancelBooking(booking: Booking, by: "client" | "team" | "system") {
+export interface CancelResult {
+  /** False when the booking was already closed, so nothing happened. */
+  cancelled: boolean;
+  /** False when its Google Calendar copy couldn't be removed. */
+  calendarOk: boolean;
+  /** Whether the client was texted. */
+  texted: boolean;
+}
+
+export async function cancelBooking(
+  booking: Booking,
+  by: "client" | "team" | "system",
+  opts: { refunded?: boolean } = {},
+): Promise<CancelResult> {
+  // A team cancel of a booking with a reported down payment owes the client a refund,
+  // which the owner sends from their own payment account (0007).
+  const refund = by === "team" && booking.deposit_status === "reported_paid" ? (opts.refunded ? "refunded" : "owed") : null;
   const updated = await one<Booking>(
-    "UPDATE bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1 AND status IN ('pending','confirmed') RETURNING *",
-    [booking.id],
+    `UPDATE bookings SET status = 'cancelled', cancelled_at = now(), refund_status = $2,
+       refunded_at = CASE WHEN $2 = 'refunded' THEN now() END
+     WHERE id = $1 AND status IN ('pending','confirmed') RETURNING *`,
+    [booking.id, refund],
   );
-  if (!updated) return;
+  if (!updated) return { cancelled: false, calendarOk: true, texted: false };
+  let texted = false;
   await query("UPDATE jobs SET status = 'cancelled', done_at = now() WHERE booking_id = $1 AND status = 'pending'", [
     booking.id,
   ]);
   await query("UPDATE jobs SET outcome = 'cancelled' WHERE booking_id = $1 AND kind = 'reminder' AND status = 'sent'", [
     booking.id,
   ]);
-  await deleteCalendarEvent(booking.staff_id, booking.external_event_id);
+  const calendarOk = await deleteCalendarEvent(updated.staff_id, updated.external_event_id);
 
   if (by === "client") {
     const account = await one<Account>("SELECT * FROM accounts WHERE id = $1", [booking.account_id]);
@@ -305,10 +330,40 @@ export async function cancelBooking(booking: Booking, by: "client" | "team" | "s
         account,
         to: info.phone_e164,
         clientId: info.client_id,
-        body: `${account.business_name}: Your ${info.service} on ${formatDateTime(new Date(booking.start_time), account.timezone)} was cancelled. To book again: ${appUrl()}/book?b=${account.slug}`,
+        body:
+          `${account.business_name}: Your ${info.service} on ${formatDateTime(new Date(booking.start_time), account.timezone)} was cancelled.` +
+          (refund === "refunded" ? ` Your ${money(booking.deposit_cents)} down payment has been refunded.` : "") +
+          (refund === "owed" ? ` Your ${money(booking.deposit_cents)} down payment will be refunded.` : "") +
+          ` To book again: ${appUrl()}/book?b=${account.slug}`,
       });
+      texted = true;
     }
   }
+  return { cancelled: true, calendarOk, texted };
+}
+
+/** The owner confirms they sent an owed refund; the client is told it's done. */
+export async function markRefunded(booking: Booking): Promise<boolean> {
+  const updated = await one<Booking>(
+    "UPDATE bookings SET refund_status = 'refunded', refunded_at = now() WHERE id = $1 AND refund_status = 'owed' RETURNING *",
+    [booking.id],
+  );
+  if (!updated) return false;
+  const account = await one<Account>("SELECT * FROM accounts WHERE id = $1", [booking.account_id]);
+  const info = await one<{ client_id: string; phone_e164: string; sms_consent: boolean; sms_opted_out_at: Date | null; service: string }>(
+    `SELECT c.id AS client_id, c.phone_e164, c.sms_consent, c.sms_opted_out_at, s.name AS service FROM bookings b
+     JOIN clients c ON c.id = b.client_id JOIN services s ON s.id = b.service_id WHERE b.id = $1`,
+    [booking.id],
+  );
+  if (account && info?.sms_consent && !info.sms_opted_out_at) {
+    await sendSms({
+      account,
+      to: info.phone_e164,
+      clientId: info.client_id,
+      body: `${account.business_name}: Your ${money(booking.deposit_cents)} down payment for the cancelled ${info.service} on ${formatDateTime(new Date(booking.start_time), account.timezone)} has been refunded.`,
+    });
+  }
+  return true;
 }
 
 export async function completeBooking(booking: Booking, account: Account) {

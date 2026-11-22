@@ -215,4 +215,17 @@ ALTER TABLE bookings
   ADD COLUMN deposit_reported_at timestamptz;
 `,
   },
+  {
+    id: "0005_refunds_and_calendar_account",
+    sql: `
+-- When the team cancels a booking with a reported down payment, the owner refunds it from
+-- their own payment account (0007) and PetPro tracks it until they confirm.
+ALTER TABLE bookings
+  ADD COLUMN refund_status text,                  -- null (none) | owed | refunded
+  ADD COLUMN refunded_at timestamptz;
+
+-- Which Google account a calendar connection belongs to, shown in settings.
+ALTER TABLE calendar_connections ADD COLUMN account_email text;
+`,
+  },
 ];

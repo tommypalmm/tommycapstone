@@ -1,5 +1,6 @@
 import { query } from "./db";
-import { googleBusy, type Interval } from "./calendar";
+import { CalendarUnavailableError, googleEvents } from "./calendar";
+import { overlaps, padded, tooClose, type CalendarEvent, type Interval } from "./schedule-rules";
 import { addDaysYmd, weekdayOfYmd, ymdInTz, zonedToUtc, type WeeklyHours } from "./time";
 import type { Account, Service, Staff } from "./types";
 
@@ -30,14 +31,10 @@ function bufferFor(staff: Staff, account: Account): number {
   return (staff.buffer_minutes ?? account.buffer_minutes ?? 0) * 60_000;
 }
 
-function overlaps(a: Interval, b: Interval): boolean {
-  return a.start < b.end && b.start < a.end;
-}
-
 interface DayContext {
   staff: Staff[];
   bookings: Map<string, Interval[]>;
-  busy: Map<string, Interval[]>;
+  busy: Map<string, CalendarEvent[]>;
 }
 
 async function loadDay(account: Account, ymd: string, staffFilter?: string): Promise<DayContext> {
@@ -60,15 +57,15 @@ async function loadDay(account: Account, ymd: string, staffFilter?: string): Pro
     list.push({ start: new Date(r.start_time).getTime(), end: new Date(r.end_time).getTime() });
     bookings.set(r.staff_id, list);
   }
-  const busy = await googleBusy(ids, from, to);
+  const busy = await googleEvents(ids, from, to, account.timezone);
   return { staff, bookings, busy };
 }
 
 function staffFree(ctx: DayContext, staff: Staff, account: Account, slot: Interval): boolean {
-  const buf = bufferFor(staff, account);
-  const padded = { start: slot.start - buf, end: slot.end + buf };
-  if ((ctx.bookings.get(staff.id) ?? []).some((b) => overlaps(padded, b))) return false;
-  if ((ctx.busy.get(staff.id) ?? []).some((b) => overlaps(slot, b))) return false;
+  // The buffer keeps time clear around both bookings and Google events.
+  const zone = padded(slot, bufferFor(staff, account));
+  if ((ctx.bookings.get(staff.id) ?? []).some((b) => overlaps(zone, b))) return false;
+  if ((ctx.busy.get(staff.id) ?? []).some((b) => overlaps(zone, b))) return false;
   return true;
 }
 
@@ -125,4 +122,53 @@ export async function freeStaffAt(
 ): Promise<string[]> {
   const slots = await availableSlots(account, service, ymd, opts);
   return slots.find((s) => s.start.getTime() === start.getTime())?.staffIds ?? [];
+}
+
+export interface CalendarView {
+  /** Busy Google events per staff id. */
+  events: Map<string, CalendarEvent[]>;
+  /** Booking id → the Google event it's too close to. */
+  conflicts: Map<string, CalendarEvent>;
+  /** Set when a connected calendar couldn't be read; bookings are still usable. */
+  error: string | null;
+}
+
+/**
+ * Google events for [from, to) and the bookings that sit inside a staff
+ * member's buffer of one (or overlap it). Unlike the booking page, a Google
+ * failure doesn't throw: the owner still gets their own bookings.
+ */
+export async function calendarView(
+  account: Account,
+  bookings: { id: string; staff_id: string; start_time: Date; end_time: Date }[],
+  from: Date,
+  to: Date,
+): Promise<CalendarView> {
+  const staff = await query<Staff>("SELECT * FROM staff WHERE account_id = $1", [account.id]);
+  let events = new Map<string, CalendarEvent[]>();
+  let error: string | null = null;
+  try {
+    events = await googleEvents(
+      staff.filter((s) => s.active).map((s) => s.id),
+      from,
+      to,
+      account.timezone,
+    );
+  } catch (e) {
+    if (!(e instanceof CalendarUnavailableError)) throw e;
+    error = "We couldn't load Google Calendar, so only PetPro bookings are shown. Check Settings → Staff & calendars.";
+  }
+  const byId = new Map(staff.map((s) => [s.id, s]));
+  const conflicts = new Map<string, CalendarEvent>();
+  for (const b of bookings) {
+    const s = byId.get(b.staff_id);
+    if (!s) continue;
+    const hit = tooClose(
+      { start: new Date(b.start_time).getTime(), end: new Date(b.end_time).getTime() },
+      events.get(b.staff_id) ?? [],
+      bufferFor(s, account),
+    );
+    if (hit) conflicts.set(b.id, hit);
+  }
+  return { events, conflicts, error };
 }

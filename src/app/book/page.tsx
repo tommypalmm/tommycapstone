@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Empty, ErrorBox, Flash, param, type SearchParams } from "@/components/ui";
+import { Empty, ErrorBox, Flash, param, Paw, type SearchParams } from "@/components/ui";
 import { availableSlots, goLiveIssues, selfServeWindow, type Slot } from "@/lib/availability";
 import { consentText, DEPOSIT_HOLD_MIN, depositApplies } from "@/lib/bookings";
 import { CalendarUnavailableError } from "@/lib/calendar";
@@ -18,7 +18,12 @@ function Shell({ account, embed, children }: { account: Account; embed: boolean;
   return (
     <main className="wrap narrow" style={embed ? { padding: 8 } : undefined}>
       <MetaPixel pixelId={account.meta_pixel_id} />
-      {!embed && <h1 style={{ marginTop: 16 }}>{account.business_name}</h1>}
+      {!embed && (
+        <div className="hero" style={{ padding: "20px 0 4px" }}>
+          <Paw />
+          <h1 style={{ margin: "6px 0 0" }}>{account.business_name}</h1>
+        </div>
+      )}
       {children}
     </main>
   );

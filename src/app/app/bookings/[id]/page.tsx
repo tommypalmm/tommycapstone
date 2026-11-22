@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { saveNotes, setBookingStatus } from "@/app/actions/bookings";
-import { Empty, Flash, StatusTag, type SearchParams } from "@/components/ui";
+import { cancelAppointment, markRefund, saveNotes, setBookingStatus } from "@/app/actions/bookings";
+import { Empty, Flash, param, StatusTag, type SearchParams } from "@/components/ui";
 import { requireMember } from "@/lib/auth";
+import { calendarView } from "@/lib/availability";
 import { one, query } from "@/lib/db";
 import { appUrl, money } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { hasFeature } from "@/lib/plans";
-import { formatDateTime } from "@/lib/time";
+import { formatDateTime, formatTime } from "@/lib/time";
 
 interface Detail {
   id: string;
@@ -18,8 +19,11 @@ interface Detail {
   price_cents: number;
   manage_token: string;
   external_event_id: string | null;
+  staff_id: string;
   deposit_cents: number;
   deposit_status: string | null;
+  refund_status: string | null;
+  refunded_at: Date | null;
   client_id: string;
   client_name: string;
   phone_e164: string;
@@ -45,7 +49,8 @@ function StatusButton({ id, status, label, danger }: { id: string; status: strin
 export default async function BookingDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const { id } = await params;
   const sp = await searchParams;
-  const { account } = await requireMember();
+  const m = await requireMember();
+  const { account } = m;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const b = await one<Detail>(
     `SELECT b.*, c.name AS client_name, c.phone_e164, c.sms_consent, c.sms_opted_out_at,
@@ -68,13 +73,72 @@ export default async function BookingDetail({ params, searchParams }: { params: 
   ]);
   const tz = account.timezone;
   const open = b.status === "pending" || b.status === "confirmed";
+  // Only upcoming open bookings can be "too close"; past ones are history.
+  const view =
+    open && new Date(b.end_time).getTime() > Date.now()
+      ? await calendarView(account, [b], new Date(new Date(b.start_time).getTime() - 86400_000), new Date(new Date(b.end_time).getTime() + 86400_000))
+      : null;
+  const conflict = view?.conflicts.get(b.id);
+  const showTitle = m.isOwner || b.staff_id === m.staff.id;
+  const upcoming = new Date(b.start_time).getTime() > Date.now();
+  const canText = b.sms_consent && !b.sms_opted_out_at;
+  const confirmCancel = open && param(sp, "cancel") === "1";
 
   return (
     <>
       <p>
-        <Link href="/app">← Today</Link>
+        <Link href="/app">← Today</Link> · <Link href="/app/calendar">Calendar</Link>
       </p>
       <Flash sp={sp} />
+      {confirmCancel && (
+        <div className="modal-backdrop">
+          <form action={cancelAppointment} className="modal card" role="dialog" aria-modal="true" aria-labelledby="cancel-title">
+            <input type="hidden" name="id" value={b.id} />
+            <h2 id="cancel-title" style={{ marginTop: 0 }}>
+              Cancel this appointment?
+            </h2>
+            <p>
+              <strong>{b.dog_name ?? "Dog"}</strong> · {b.service_name} · {formatDateTime(new Date(b.start_time), tz)} with{" "}
+              {b.staff_name}
+            </p>
+            {!upcoming ? (
+              <p>This appointment has already started, so no text is sent.</p>
+            ) : canText ? (
+              <p>We&apos;ll text {b.client_name} that it&apos;s cancelled, with a link to book again.</p>
+            ) : (
+              <p>
+                {b.client_name} {b.sms_opted_out_at ? "replied STOP" : "hasn't agreed to texts"}, so we can&apos;t text them.
+                Call them at <a href={`tel:${b.phone_e164}`}>{formatPhone(b.phone_e164)}</a>.
+              </p>
+            )}
+            {b.deposit_status === "reported_paid" && (
+              <div className="msg warn">
+                <p style={{ marginTop: 0 }}>
+                  {b.client_name} reported paying a <strong>{money(b.deposit_cents)} down payment</strong>. PetPro can&apos;t
+                  send money back, so refund it from your payment account.
+                </p>
+                <label className="check">
+                  <input type="checkbox" name="refunded" />I&apos;ve already refunded the {money(b.deposit_cents)}
+                </label>
+                <p className="hint">
+                  Leave this unchecked and we&apos;ll tell {b.client_name} the refund is on its way, then remind you here until
+                  you mark it refunded.
+                </p>
+              </div>
+            )}
+            {b.deposit_status === "awaiting" && (
+              <p className="small">The {money(b.deposit_cents)} down payment was never paid, so there&apos;s nothing to refund.</p>
+            )}
+            {b.external_event_id && <p className="small muted">It&apos;s also removed from Google Calendar.</p>}
+            <div className="row" style={{ marginTop: 12 }}>
+              <button className="danger">{upcoming && canText ? "Cancel and notify client" : "Cancel appointment"}</button>
+              <Link className="btn secondary" href={`/app/bookings/${b.id}`}>
+                Keep appointment
+              </Link>
+            </div>
+          </form>
+        </div>
+      )}
       <div className="card">
         <div className="spread">
           <h1 style={{ margin: 0 }}>{b.dog_name ?? "Booking"}</h1>
@@ -101,15 +165,44 @@ export default async function BookingDetail({ params, searchParams }: { params: 
             ) : (
               <strong>waiting for the client to pay</strong>
             )}
-            {b.deposit_status === "reported_paid" && (
+            {b.deposit_status === "reported_paid" && !b.refund_status && (
               <span className="muted"> · check your payment account to confirm it arrived</span>
             )}
           </p>
         )}
+        {b.refund_status === "owed" && (
+          <div className="msg warn">
+            <strong>Refund owed: {money(b.deposit_cents)} to {b.client_name}.</strong> Send it from your payment account, then
+            mark it here so we can tell them.
+            <form action={markRefund} style={{ marginTop: 8 }}>
+              <input type="hidden" name="id" value={b.id} />
+              <button className="secondary">I&apos;ve refunded {money(b.deposit_cents)}</button>
+            </form>
+          </div>
+        )}
+        {b.refund_status === "refunded" && b.refunded_at && (
+          <p className="small">
+            Down payment refunded {formatDateTime(new Date(b.refunded_at), tz)}.
+          </p>
+        )}
+        {conflict && (
+          <div className="msg warn" role="alert">
+            <strong>
+              Too close to: {showTitle ? conflict.title : "a calendar event"} at {formatTime(new Date(conflict.start), tz)}–
+              {formatTime(new Date(conflict.end), tz)}.
+            </strong>{" "}
+            Cancel this booking to free the time, or move the other event in Google Calendar.
+          </div>
+        )}
+        {view?.error && <p className="small muted">{view.error}</p>}
         <div className="row" style={{ marginTop: 12 }}>
           {b.status !== "completed" && b.status !== "cancelled" && <StatusButton id={b.id} status="completed" label="Mark completed" />}
           {open && <StatusButton id={b.id} status="no_show" label="No-show" />}
-          {open && <StatusButton id={b.id} status="cancelled" label="Cancel booking" danger />}
+          {open && (
+            <Link className="btn danger" href={`/app/bookings/${b.id}?cancel=1`}>
+              Cancel booking
+            </Link>
+          )}
         </div>
       </div>
 

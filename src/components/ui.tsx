@@ -47,3 +47,16 @@ export function ErrorBox({ title, children }: { title: string; children?: React.
 export function StatusTag({ status }: { status: string }) {
   return <span className={`tag ${status}`}>{status.replace("_", "-")}</span>;
 }
+
+/** The PetPro paw mark. Decorative: screen readers skip it. */
+export function Paw({ className = "paw" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <ellipse cx="32" cy="42" rx="13" ry="11" />
+      <ellipse cx="15" cy="26" rx="5.5" ry="7" />
+      <ellipse cx="26" cy="15" rx="5.5" ry="7" />
+      <ellipse cx="38" cy="15" rx="5.5" ry="7" />
+      <ellipse cx="49" cy="26" rx="5.5" ry="7" />
+    </svg>
+  );
+}

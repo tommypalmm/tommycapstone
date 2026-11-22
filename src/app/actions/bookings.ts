@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/auth";
-import { cancelBooking, completeBooking, createBooking, markNoShow } from "@/lib/bookings";
+import { cancelBooking, completeBooking, createBooking, markNoShow, markRefunded } from "@/lib/bookings";
 import { one, query } from "@/lib/db";
 import { isUuid, str, token, withMsg } from "@/lib/format";
 import { hasFeature } from "@/lib/plans";
@@ -55,10 +55,30 @@ export async function setBookingStatus(form: FormData) {
   const path = `/app/bookings/${booking.id}`;
   if (status === "completed") await completeBooking(booking, m.account);
   else if (status === "no_show") await markNoShow(booking);
-  else if (status === "cancelled") await cancelBooking(booking, "team");
   else redirect(withMsg(path, "error", "Unknown status."));
   revalidatePath("/app");
   redirect(withMsg(path, "ok", "Booking updated."));
+}
+
+/** The confirm step of "Cancel booking": cancels, notifies the client, and records any refund. */
+export async function cancelAppointment(form: FormData) {
+  const { booking } = await ownBooking(str(form.get("id")));
+  const path = `/app/bookings/${booking.id}`;
+  const r = await cancelBooking(booking, "team", { refunded: form.get("refunded") !== null });
+  if (!r.cancelled) redirect(withMsg(path, "error", "This booking was already closed, so nothing changed."));
+  revalidatePath("/app");
+  const parts = ["Appointment cancelled."];
+  parts.push(r.texted ? "We texted the client." : "The client wasn't texted.");
+  if (!r.calendarOk) parts.push("We couldn't remove it from Google Calendar, so please delete it there.");
+  redirect(withMsg(path, r.calendarOk ? "ok" : "error", parts.join(" ")));
+}
+
+export async function markRefund(form: FormData) {
+  const { booking } = await ownBooking(str(form.get("id")));
+  const path = `/app/bookings/${booking.id}`;
+  if (!(await markRefunded(booking))) redirect(withMsg(path, "error", "There's no refund owed on this booking."));
+  revalidatePath("/app");
+  redirect(withMsg(path, "ok", "Marked as refunded. We let the client know (if they get texts)."));
 }
 
 export async function saveNotes(form: FormData) {

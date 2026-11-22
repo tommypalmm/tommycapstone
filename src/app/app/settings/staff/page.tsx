@@ -8,13 +8,13 @@ import { query } from "@/lib/db";
 import { hasFeature, maxStaff } from "@/lib/plans";
 import type { Staff } from "@/lib/types";
 
-type StaffRow = Staff & { email: string | null; sync_state: string | null; last_error: string | null };
+type StaffRow = Staff & { email: string | null; sync_state: string | null; last_error: string | null; account_email: string | null };
 
 export default async function StaffPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   const { account } = await requireOwner();
   const staff = await query<StaffRow>(
-    `SELECT st.*, u.email, cc.sync_state, cc.last_error FROM staff st
+    `SELECT st.*, u.email, cc.sync_state, cc.last_error, cc.account_email FROM staff st
      LEFT JOIN users u ON u.id = st.user_id LEFT JOIN calendar_connections cc ON cc.staff_id = st.id
      WHERE st.account_id = $1 AND st.active ORDER BY st.role = 'owner' DESC, st.created_at`,
     [account.id],
@@ -49,6 +49,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Search
               <span className={`tag ${s.sync_state === "ok" ? "confirmed" : "failed"}`}>
                 {s.sync_state === "ok" ? "connected" : "error"}
               </span>
+              {s.account_email && <span className="small">as {s.account_email}</span>}
               {s.last_error && <span className="small">{s.last_error}</span>}
               {google && (
                 <a className="btn secondary" href={`/api/google/connect?staff=${s.id}`}>
@@ -68,7 +69,8 @@ export default async function StaffPage({ searchParams }: { searchParams: Search
             <p className="muted small">Not connected.</p>
           )}
           <p className="hint">
-            Busy times on this calendar are hidden from clients, and new bookings are added to it. No Google account? Create one
+            Busy times on this calendar are hidden from clients, and upcoming appointments are copied to it. PetPro keeps
+            the real list: disconnecting or switching calendars moves those copies, and never loses an appointment. No Google account? Create one
             free at calendar.google.com, then connect it.
           </p>
 

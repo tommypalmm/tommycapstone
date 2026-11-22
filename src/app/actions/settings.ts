@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { parseHours } from "@/components/HoursFields";
 import { hashPassword, requireOwner } from "@/lib/auth";
-import { deleteCalendarEvent } from "@/lib/calendar";
+import { deleteCalendarEvent, disconnectGoogle } from "@/lib/calendar";
 import { one, query, tx } from "@/lib/db";
 import { intOrNull, parseMoney, str, withMsg } from "@/lib/format";
 import { normalizePhone } from "@/lib/phone";
@@ -243,11 +243,16 @@ export async function deactivateStaff(form: FormData) {
 
 export async function disconnectCalendar(form: FormData) {
   const { account } = await requireOwner();
-  await query(
-    "DELETE FROM calendar_connections WHERE staff_id = $1 AND staff_id IN (SELECT id FROM staff WHERE account_id = $2)",
-    [str(form.get("staff_id")), account.id],
-  );
-  done(STAFF, "Google Calendar disconnected.");
+  const staff = await one<{ id: string }>("SELECT id FROM staff WHERE id = $1 AND account_id = $2", [str(form.get("staff_id")), account.id]);
+  if (!staff) fail(STAFF, "Staff member not found.");
+  const { removed, removeFailed } = await disconnectGoogle(staff.id);
+  if (removeFailed > 0) {
+    fail(
+      STAFF,
+      `Google Calendar disconnected, but ${removeFailed} upcoming appointment${removeFailed === 1 ? "" : "s"} couldn't be removed from it. Delete ${removeFailed === 1 ? "it" : "them"} in Google Calendar. Your appointments are all still in PetPro.`,
+    );
+  }
+  done(STAFF, `Google Calendar disconnected. Removed ${removed} upcoming appointment${removed === 1 ? "" : "s"} from it; they're all still in PetPro.`);
 }
 
 // ---- Offboarding (Decision #11) ----

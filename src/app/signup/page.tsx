@@ -1,14 +1,17 @@
 import Link from "next/link";
 import { signup } from "@/app/actions/auth";
-import { Flash, type SearchParams } from "@/components/ui";
+import { Flash, Paw, type SearchParams } from "@/components/ui";
 import { TimeZoneSelect } from "@/components/TimeZoneSelect";
 
 export default async function SignupPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   return (
     <main className="wrap narrow">
-      <h1 style={{ marginTop: 24 }}>Create your account</h1>
-      <p className="muted">Takes about a minute. You&apos;ll set your hours and services next.</p>
+      <div className="hero" style={{ paddingBottom: 0 }}>
+        <Paw />
+        <h1>Create your account</h1>
+        <p>Your 14-day free trial starts today. You&apos;ll set your hours and services next.</p>
+      </div>
       <Flash sp={sp} />
       <form action={signup} className="card">
         <label htmlFor="business_name">Business name</label>

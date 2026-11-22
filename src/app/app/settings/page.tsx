@@ -79,6 +79,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
           <div>
             <label htmlFor="buffer_minutes">Buffer between bookings (minutes)</label>
             <input id="buffer_minutes" name="buffer_minutes" type="number" min={0} max={240} defaultValue={account.buffer_minutes} />
+            <div className="hint">Kept clear around bookings and Google Calendar events.</div>
           </div>
         </div>
         <div className="grid2">

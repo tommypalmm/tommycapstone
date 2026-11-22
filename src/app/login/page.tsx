@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { login } from "@/app/actions/auth";
-import { Flash, type SearchParams } from "@/components/ui";
+import { Flash, Paw, type SearchParams } from "@/components/ui";
 
 export default async function LoginPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
   return (
     <main className="wrap narrow">
-      <h1 style={{ marginTop: 24 }}>Log in</h1>
+      <div className="hero" style={{ paddingBottom: 0 }}>
+        <Paw />
+        <h1>Log in</h1>
+      </div>
       <Flash sp={sp} />
       <form action={login} className="card">
         <label htmlFor="email">Email</label>

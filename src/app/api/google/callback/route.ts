@@ -20,10 +20,16 @@ export async function GET(req: NextRequest) {
   if (!(await one("SELECT 1 FROM staff WHERE id = $1 AND account_id = $2", [staffId, m.account.id]))) {
     return back("error", "Staff member not found.");
   }
+  let r;
   try {
-    await connectGoogle(staffId, code);
+    r = await connectGoogle(staffId, code);
   } catch (e) {
     return back("error", `Google Calendar couldn't connect: ${e instanceof Error ? e.message : "unknown error"}`);
   }
-  return back("ok", "Google Calendar connected.");
+  // PetPro is the source of truth; say what was mirrored to Google and what needs a hand.
+  const n = (k: number) => `${k} upcoming appointment${k === 1 ? "" : "s"}`;
+  let msg = `Google Calendar connected${r.email ? ` as ${r.email}` : ""}. Added ${n(r.added)} to it.`;
+  if (r.addFailed) msg += ` ${n(r.addFailed)} couldn't be added; try Reconnect.`;
+  if (r.removeFailed) msg += ` ${n(r.removeFailed)} couldn't be removed from your previous calendar, so delete them there.`;
+  return back(r.addFailed || r.removeFailed ? "error" : "ok", msg);
 }
