@@ -13,16 +13,12 @@ not the pet owner.
 
 ## Running this project
 
-**Stack.** Next.js 16 (App Router, TypeScript) on Vercel, with Supabase Postgres in production.
-Locally it runs on an embedded Postgres (PGlite), so you need no accounts or keys to try it.
+It's a Next.js app (TypeScript). The live version runs on Vercel with a Supabase database.
+On your own laptop it uses a small built-in database instead, so you don't need any accounts
+or keys to try it.
 
-**Supabase**
-
-- one shared database for every business (groomers and trainers); each business's data is kept
-  separate by account
-
-**What has to exist on the machine:** Node 20+ (tested on Node 24) and git. Nothing is installed
-system-wide; `npm install` puts everything in `node_modules/`.
+You need Node 20 or newer and git. Everything else installs into the project folder with
+`npm install`.
 
 ```bash
 git clone https://github.com/tommypalmm/tommycapstone.git
@@ -31,96 +27,55 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:3000**. You should see the PetPro OS landing page with **Start free**
-and **Log in**.
+Then open http://localhost:3000. You should see the PetPro OS home page.
 
-> **Watch out: `.env.local` can point you at the live database.** If `.env.local` sets
-> `DATABASE_URL`, `npm run dev` reads and writes the production Supabase data. To run on the
-> local database instead, blank it for that run:
->
-> ```bash
-> DATABASE_URL= APP_URL=http://localhost:3000 npm run dev
-> ```
->
-> Local data then lives in `.data/` (git-ignored). Delete that folder to start fresh.
+**Careful:** if you have a `.env.local` file with `DATABASE_URL` in it, `npm run dev` uses the
+real live database. To use the local one instead, start it like this:
 
-Try it end to end:
+```bash
+DATABASE_URL= APP_URL=http://localhost:3000 npm run dev
+```
 
-1. Go to http://localhost:3000/signup and create an account.
-2. **Settings** → set hours and a booking interval, then add a service under **Services**. The
-   booking page stays closed until these are set.
-3. Open the booking link from **Settings** in a private window and book as a client.
-4. Back in the app: the booking is on **Today**, and the confirmation text is on **Texts**
-   (texts are simulated locally, not sent). Use **Simulate a client reply** there to try `C`
-   (confirm), `X` (cancel), `STOP`, and `START`.
+The local data is saved in `.data/`. Delete that folder if you want to start over.
 
-Other commands: `npm run typecheck` (TypeScript check), `npm run build` (production build).
+To try a booking: sign up at /signup, set your hours and add a service in Settings, then open
+your booking link in a private window. Texts don't actually send locally, they show up on the
+Texts page.
 
-To go live, set these in `.env.local` or in Vercel (see [`.env.example`](.env.example)):
+**Supabase**
 
-- `DATABASE_URL`: Supabase connection string (Transaction pooler, port 6543). Tables are created
-  on first start.
-- `APP_URL`: the public base URL, used in booking links and texts.
-- `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN`: real texts. Each owner's subaccount SID and number go
-  in **Settings → Texting**. Point the number's inbound webhook at `/api/sms/inbound`.
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: Google Calendar connect under **Settings → Staff**.
-- `JOB_TICKER=off` + `CRON_SECRET`: on serverless hosts, call `/api/cron/tick` every minute instead
-  of the in-process reminder ticker.
+- one shared database for every business (groomers and trainers); each business's data is kept separate by account whic i thought was confusing but then understood
+- the supabase region has to use us east-2 instead of us-east 1
 
-Product docs: [`docs/01-concept-brief.md`](docs/01-concept-brief.md), the PRD in
-[`docs/02-prd.md`](docs/02-prd.md) (PDF: [`docs/exports/dog-pro-portal-prd.pdf`](docs/exports/dog-pro-portal-prd.pdf)),
-and build choices in [`docs/decisions/0004-mvp-build-choices.md`](docs/decisions/0004-mvp-build-choices.md).
+**Going live** (in Vercel's environment variables, see [`.env.example`](.env.example)):
+
+- `DATABASE_URL`: the Supabase connection string (use the Transaction pooler, port 6543)
+- `APP_URL`: the site's address, with no space or slash at the end
+- `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`: for real texts
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: for Google Calendar
+- `JOB_TICKER=off` and `CRON_SECRET`: reminders are triggered by cron-job.org hitting
+  `/api/cron/tick` every minute
+
+More detail is in the [PRD](docs/02-prd.md) and [build decisions](docs/decisions/0004-mvp-build-choices.md).
 
 ## Repo layout
 
 ```
-.
-├── README.md                 what it is, who it's for, live URL, how to run it
-├── CLAUDE.md                 standing context for the agent
-├── package.json              Next.js 16 app; `npm run dev` / `npm run build`
-├── .env.example              optional settings (database, Twilio, Google, cron)
-│
-├── src/
-│   ├── app/                  pages and routes
-│   │   ├── app/              owner/staff portal (Today, bookings, clients, texts, settings)
-│   │   ├── book/             public booking page (shared domain, ?b=<business>)
-│   │   ├── c/[token]/        client manage/cancel link from texts
-│   │   ├── n/[token]/        client session-notes link
-│   │   ├── embed.js/         one-snippet website embed
-│   │   └── api/              SMS webhook, cron tick, Google OAuth
-│   ├── lib/                  db, migrations, availability, bookings, jobs, sms, calendar, auth
-│   └── components/           shared UI (empty/error states, hours editor)
-│
-└── docs/
-    ├── 01-concept-brief.md   CP-M1 · Sep 9
-    ├── 02-prd.md             CP-M2 · Sep 27
-    ├── 03-architecture.md    CP-M3 · Oct 11
-    ├── backlog.md            Lab 3 — stories, acceptance criteria, MoSCoW
-    │
-    ├── research/             what real people told me, plus market research
-    │   ├── README.md
-    │   ├── discovery-log.md
-    │   ├── interview-01.md
-    │   ├── interview-02.md
-    │   ├── market-and-niches.md
-    │   ├── competitors-and-features.md
-    │   ├── boutique-studio-niches.md
-    │   ├── meta-gtm-and-unit-economics.md
-    │   ├── grand-prix-scheduler-lessons.md
-    │   └── productization-session/
-    │
-    ├── design/               what it should look like and why
-    │   ├── ui-notes.md
-    │   └── wireframes/
-    │
-    ├── decisions/            why I chose what I chose
-    │   ├── 0001-example.md
-    │   ├── 0002-cp-m2-founder-decisions.md
-    │   ├── 0003-cp-m2-founder-decisions-round-2.md
-    │   └── 0004-mvp-build-choices.md
-    │
-    └── exports/              PDF exports of docs
-        └── dog-pro-portal-prd.pdf
+src/app/       pages: the owner portal (app/), the public booking page (book/), and API routes (api/)
+src/lib/       database, availability, bookings, texts, calendar, login
+src/components/  shared pieces of the UI
+tests/         acceptance-criteria tests for the MVP slice (S1–S4)
+docs/          concept brief, PRD, architecture, research, design, decisions, and the test plan
 ```
 
-Coming later: `tests/` (unit + Playwright, Week 13) and `.github/workflows/` (CI/CD, Week 14).
+## Tests
+
+```
+npm test
+```
+
+Builds the app, then runs `tests/` against throwaway copies of it with their own empty database
+(never production). Takes about two minutes. Which acceptance criterion each test covers, and what
+isn't covered, is in [docs/test-plan.md](docs/test-plan.md).
+
+Still to come: automatic CI checks.
