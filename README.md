@@ -17,20 +17,62 @@ It's a Next.js app (TypeScript). The live version runs on Vercel with a Supabase
 On your own laptop it uses a small built-in database instead, so you don't need any accounts
 or keys to try it.
 
-You need Node 20 or newer and git. Everything else installs into the project folder with
-`npm install`.
+### 1. Install first
+
+- **Node.js 22 or newer** (built and tested on Node 24). Check with `node -v`.
+- **git**. Check with `git --version`.
+- **Google Chrome**, only for one of the tests. Without it, that test is skipped.
+
+Everything else installs into the project folder in step 2.
+
+### 2. Get the code
 
 ```bash
 git clone https://github.com/tommypalmm/tommycapstone.git
 cd tommycapstone
 npm install
+```
+
+### 3. Secrets
+
+You don't need any to run it on your laptop. To use real services, copy the example file and
+fill in your own values:
+
+```bash
+cp .env.example .env.local
+```
+
+[`.env.example`](.env.example) lists every variable name with `YOUR_KEY_HERE` as the value.
+`.env.local` is ignored by git, so your keys never get committed.
+
+| Name | What it's for | Needed locally? |
+|---|---|---|
+| `APP_URL` | The site's address, used in text links. No space or slash at the end. | No (defaults to localhost) |
+| `DATABASE_URL` | Supabase connection string (Transaction pooler, port 6543) | No, the built-in database is used |
+| `CRON_SECRET` | Protects `/api/cron/tick`, which sends reminders | No |
+| `JOB_TICKER` | Set `off` on Vercel, where cron-job.org calls `/api/cron/tick` every minute | No |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Real text messages | No, texts are simulated |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Calendar sync | No, calendar sync is off |
+
+For the live site, put the same names in Vercel's environment variables instead.
+
+**Only if you deploy your own copy to Supabase** (skip this on a laptop):
+
+- All businesses share one database. Each row belongs to one account, so one business never sees
+  another's data. You don't set anything up for this.
+- Our Supabase project is in **us-east-2**, so the pooler address in `DATABASE_URL` must use
+  `us-east-2`, not `us-east-1`. Copy it from Supabase → Connect → Transaction pooler.
+
+### 4. Start it
+
+```bash
 npm run dev
 ```
 
-Then open http://localhost:3000. You should see the PetPro OS home page.
+Then open **http://localhost:3000**. You should see the PetPro OS home page.
 
-**Careful:** if you have a `.env.local` file with `DATABASE_URL` in it, `npm run dev` uses the
-real live database. To use the local one instead, start it like this:
+**Careful:** if your `.env.local` has a `DATABASE_URL`, `npm run dev` uses the real live
+database. To use the local one instead, start it like this:
 
 ```bash
 DATABASE_URL= APP_URL=http://localhost:3000 npm run dev
@@ -38,23 +80,25 @@ DATABASE_URL= APP_URL=http://localhost:3000 npm run dev
 
 The local data is saved in `.data/`. Delete that folder if you want to start over.
 
-To try a booking: sign up at /signup, set your hours and add a service in Settings, then open
-your booking link in a private window. Texts don't actually send locally, they show up on the
-Texts page.
+To try a booking:
 
-**Supabase**
+1. Sign up at http://localhost:3000/signup.
+2. In **Settings → Hours & scheduling**, **tick the box for each day you're open** (the times
+   start at 9–5 but the days start unticked), then click **Save hours**.
+3. In **Settings → Services**, add a service.
+4. The booking link appears once both are done. Open it in a private window and book.
 
-- one shared database for every business (groomers and trainers); each business's data is kept separate by account whic i thought was confusing but then understood
-- the supabase region has to use us east-2 instead of us-east 1
+Texts don't actually send locally. They show up on the **Texts** page.
 
-**Going live** (in Vercel's environment variables, see [`.env.example`](.env.example)):
+### 5. Run the tests
 
-- `DATABASE_URL`: the Supabase connection string (use the Transaction pooler, port 6543)
-- `APP_URL`: the site's address, with no space or slash at the end
-- `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`: for real texts
-- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: for Google Calendar
-- `JOB_TICKER=off` and `CRON_SECRET`: reminders are triggered by cron-job.org hitting
-  `/api/cron/tick` every minute
+```bash
+npm test
+```
+
+This builds the app and runs everything in `tests/` against throwaway copies with their own empty
+database, never production. It takes about two minutes. Which acceptance criterion each test covers
+is in [docs/test-plan.md](docs/test-plan.md).
 
 More detail is in the [PRD](docs/02-prd.md) and [build decisions](docs/decisions/0004-mvp-build-choices.md).
 
@@ -67,15 +111,5 @@ src/components/  shared pieces of the UI
 tests/         acceptance-criteria tests for the MVP slice (S1–S4)
 docs/          concept brief, PRD, architecture, research, design, decisions, and the test plan
 ```
-
-## Tests
-
-```
-npm test
-```
-
-Builds the app, then runs `tests/` against throwaway copies of it with their own empty database
-(never production). Takes about two minutes. Which acceptance criterion each test covers, and what
-isn't covered, is in [docs/test-plan.md](docs/test-plan.md).
 
 Still to come: automatic CI checks.
