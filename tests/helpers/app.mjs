@@ -282,7 +282,17 @@ export async function screenText(url, cookies = new Map(), { port = 9335, settle
     const exited = new Promise((r) => chrome.once("exit", r));
     chrome.kill();
     await exited;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Chrome's helper processes can still be writing to the profile for a moment after it exits
+    // (ENOTEMPTY on Linux). The folder is throwaway temp space, so a failed tidy-up mustn't fail the test.
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      setTimeout(() => {
+        try {
+          rmSync(profile, { recursive: true, force: true });
+        } catch {}
+      }, 2000).unref();
+    }
   }
 }
 

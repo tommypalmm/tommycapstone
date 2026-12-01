@@ -60,7 +60,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
 
       <form action={saveEssentials} className="card">
         <h2 style={{ marginTop: 0 }}>Hours &amp; scheduling</h2>
-        <p className="muted small">Required to go live. Staff use these hours unless you give them their own.</p>
+        <p className="muted small">
+          Required to go live. <strong>Tick each day you&apos;re open</strong>, then set its hours. Staff use these hours
+          unless you give them their own.
+        </p>
         <HoursFields hours={account.operating_hours} />
         <div className="grid2">
           <div>
