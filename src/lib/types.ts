@@ -71,4 +71,7 @@ export interface Booking {
   deposit_cents: number;
   deposit_status: "awaiting" | "reported_paid" | null;
   refund_status: "owed" | "refunded" | null;
+  cancelled_by: "client" | "team" | "system" | "reschedule" | null;
+  /** Set on a new booking made by rescheduling: the booking it replaces. */
+  rescheduled_from: string | null;
 }

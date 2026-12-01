@@ -10,7 +10,7 @@ import { addDaysYmd, formatDateTime, formatDay, formatTime, ymdInTz } from "@/li
 import type { Account, Service } from "@/lib/types";
 import { reportDeposit } from "./actions";
 import { BookingForm } from "./BookingForm";
-import { accountBySlug, bookUrl, CARRY, MetaPixel } from "./shared";
+import { accountBySlug, bookUrl, CARRY, MetaPixel, reschedulable, type Moving } from "./shared";
 
 export const metadata = { title: "Book an appointment" };
 
@@ -26,6 +26,18 @@ function Shell({ account, embed, children }: { account: Account; embed: boolean;
       )}
       {children}
     </main>
+  );
+}
+
+/** Shown on every step while a client is moving an existing booking. */
+function MovingNote({ moving, tz }: { moving: Moving; tz: string }) {
+  return (
+    <div className="msg" role="status">
+      Rescheduling <strong>{moving.service}</strong>
+      {moving.dog && ` for ${moving.dog}`}, now {formatDateTime(new Date(moving.start_time), tz)}. That time stays booked
+      until you confirm a new one.{" "}
+      <Link href={`/c/${moving.manage_token}`}>Keep my current time</Link>
+    </div>
   );
 }
 
@@ -70,6 +82,8 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
   }
   const active = services.filter((s) => s.active && s.duration_min > 0);
   const tz = account.timezone;
+  const moving = await reschedulable(account, carry.reschedule);
+  if (!moving) delete carry.reschedule;
 
   // Done
   const doneToken = param(sp, "done");
@@ -177,6 +191,7 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
     return (
       <Shell account={account} embed={embed}>
         <Flash sp={sp} />
+        {moving && <MovingNote moving={moving} tz={tz} />}
         <h2>Choose a service</h2>
         {active.length === 0 ? (
           <div className="card">
@@ -209,19 +224,22 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
   const date = param(sp, "date");
   if (time && date) {
     const start = new Date(time);
+    // A down payment already reported on the booking being moved carries over to the new time.
+    const needsDeposit = depositApplies(account, service) && moving?.deposit_status !== "reported_paid";
     return (
       <Shell account={account} embed={embed}>
         <p>
           <Link href={bookUrl(carry, { service: service.id, date })}>← Pick a different time</Link>
         </p>
+        {moving && <MovingNote moving={moving} tz={tz} />}
         <h2>
           {service.name}
           <br />
           <span className="muted">{formatDateTime(start, tz)}</span>
         </h2>
-        {(account.cancellation_policy || account.refund_policy || depositApplies(account, service)) && (
+        {(account.cancellation_policy || account.refund_policy || needsDeposit) && (
           <div className="card small">
-            {depositApplies(account, service) && (
+            {needsDeposit && (
               <p>
                 Down payment: {money(service.deposit_cents)}, paid on the next step. {account.deposit_policy}
               </p>
@@ -238,7 +256,10 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
             date,
           }}
           consentText={consentText(account.business_name)}
-          submitLabel={depositApplies(account, service) ? "Continue to down payment" : "Confirm booking"}
+          submitLabel={
+            needsDeposit ? "Continue to down payment" : moving ? "Confirm new time" : "Confirm booking"
+          }
+          moving={moving ? { name: moving.client, phone: moving.phone_e164, dog: moving.dog } : undefined}
         />
       </Shell>
     );
@@ -270,6 +291,7 @@ export default async function BookPage({ searchParams }: { searchParams: SearchP
       </p>
       <h2>{service.name}</h2>
       <Flash sp={sp} />
+      {moving && <MovingNote moving={moving} tz={tz} />}
       <div className="days" role="list">
         {days.map((d) => (
           <Link key={d} role="listitem" className={d === day ? "on" : ""} href={bookUrl(carry, { service: service.id, date: d })}>

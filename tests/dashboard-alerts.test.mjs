@@ -65,7 +65,7 @@ describe("Dashboard alerts", { skip }, () => {
     assert.deepEqual(
       [...items].sort(),
       [
-        "cancel Pat Example cancelled Bath",
+        "cancel You cancelled Pat Example's Bath",
         "refund Refund owed: Pat Example paid a $25.00 down payment on a cancelled Bath. Mark it refunded once sent. Open the booking",
       ],
     );

@@ -4,6 +4,7 @@ import { cancelAppointment, markRefund, saveNotes, setBookingStatus } from "@/ap
 import { Empty, Flash, param, StatusTag, type SearchParams } from "@/components/ui";
 import { requireMember } from "@/lib/auth";
 import { calendarView } from "@/lib/availability";
+import { hasStarted } from "@/lib/bookings";
 import { one, query } from "@/lib/db";
 import { appUrl, money } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
@@ -73,6 +74,7 @@ export default async function BookingDetail({ params, searchParams }: { params: 
   ]);
   const tz = account.timezone;
   const open = b.status === "pending" || b.status === "confirmed";
+  const started = hasStarted(b);
   // Only upcoming open bookings can be "too close"; past ones are history.
   const view =
     open && new Date(b.end_time).getTime() > Date.now()
@@ -196,8 +198,10 @@ export default async function BookingDetail({ params, searchParams }: { params: 
         )}
         {view?.error && <p className="small muted">{view.error}</p>}
         <div className="row" style={{ marginTop: 12 }}>
-          {b.status !== "completed" && b.status !== "cancelled" && <StatusButton id={b.id} status="completed" label="Mark completed" />}
-          {open && <StatusButton id={b.id} status="no_show" label="No-show" />}
+          {started && b.status !== "completed" && b.status !== "cancelled" && (
+            <StatusButton id={b.id} status="completed" label="Mark completed" />
+          )}
+          {started && open && <StatusButton id={b.id} status="no_show" label="No-show" />}
           {open && (
             <Link className="btn danger" href={`/app/bookings/${b.id}?cancel=1`}>
               Cancel booking

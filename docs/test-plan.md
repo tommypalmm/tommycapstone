@@ -69,6 +69,22 @@ How the tests work (Decision 0008):
   (D11). It checks the "All clear" state and the exact cancellation and refund-owed alerts.
 - `tests/calendar-rules.test.mjs` (R1–R4) checks the calendar rules on their own: buffers, "too close",
   which Google events count as busy, and all-day events across a time-zone change.
+- `tests/d12-partner-fixes.test.mjs` has one test per bug a partner found by using the app from a fresh
+  clone (D12, Dec 1). All 9 were run against the code before the fixes and failed, then passed after.
+  1. A returning client who leaves the text box unticked gets no texts. Their latest choice on the
+     booking form counts, which also protects S4.
+  2. Reschedule keeps the old time until the new one is confirmed, doesn't make the client retype their
+     details, and tells the owner the booking moved.
+  3. A down-payment service with no payment link warns the owner.
+  4. Five wrong passwords lock the login for 15 minutes.
+  5. An owner's cancel shows as the owner's in Alerts.
+  6. A future booking can't be marked completed (or a no-show).
+  7. A returning client's name isn't overwritten.
+  8. The CSV export shows prices with two decimals.
+  9. A hand-edited time outside opening hours gets the "not an open time" message.
+
+  `dashboard-alerts` had pinned bug 5 ("Pat Example cancelled Bath" for an owner cancel), so its expected
+  text was changed on purpose.
 
 ## What I chose not to cover, and why
 

@@ -1,11 +1,11 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { confirmDeposit, createBooking, sourceFrom } from "@/lib/bookings";
+import { confirmDeposit, createBooking, sourceFrom, type Source } from "@/lib/bookings";
 import { one } from "@/lib/db";
 import { isUuid, str, withMsg } from "@/lib/format";
 import type { Service } from "@/lib/types";
-import { accountBySlug, bookUrl } from "./shared";
+import { accountBySlug, bookUrl, reschedulable } from "./shared";
 
 export async function submitBooking(_prev: { error?: string }, form: FormData): Promise<{ error?: string }> {
   const carry = {
@@ -14,6 +14,7 @@ export async function submitBooking(_prev: { error?: string }, form: FormData): 
     utm_source: str(form.get("utm_source")) || undefined,
     ref: str(form.get("ref")) || undefined,
     embed: str(form.get("embed")) || undefined,
+    reschedule: str(form.get("reschedule")) || undefined,
   };
   const serviceId = str(form.get("service"));
   const time = str(form.get("time"));
@@ -26,15 +27,26 @@ export async function submitBooking(_prev: { error?: string }, form: FormData): 
     : null;
   if (!service) redirect(withMsg(bookUrl(carry), "error", "That service isn't available anymore."));
 
+  // Rescheduling keeps the same client and dog; the old booking is released once the new one is made.
+  const moving = await reschedulable(account, carry.reschedule);
+  if (carry.reschedule && !moving) {
+    redirect(withMsg(bookUrl({ ...carry, reschedule: undefined }), "error", "That appointment can't be changed online anymore."));
+  }
+
   const result = await createBooking({
     account,
     service,
     start: new Date(time),
     selfServe: true,
-    client: { name: str(form.get("name")), phone: str(form.get("phone")), email: str(form.get("email")) },
-    dog: { name: str(form.get("dog_name")), breed: str(form.get("dog_breed")), size: str(form.get("dog_size")) },
-    consent: form.get("consent") !== null,
-    source: sourceFrom(carry),
+    client: moving
+      ? { name: moving.client, phone: moving.phone_e164 }
+      : { name: str(form.get("name")), phone: str(form.get("phone")), email: str(form.get("email")) },
+    dog: moving
+      ? { name: moving.dog ?? "" }
+      : { name: str(form.get("dog_name")), breed: str(form.get("dog_breed")), size: str(form.get("dog_size")) },
+    consent: moving ? false : form.get("consent") !== null,
+    source: moving ? (moving.source as Source) : sourceFrom(carry),
+    reschedule: moving ?? undefined,
   });
 
   if (!result.ok) {

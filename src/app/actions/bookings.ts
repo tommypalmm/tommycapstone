@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireMember } from "@/lib/auth";
-import { cancelBooking, completeBooking, createBooking, markNoShow, markRefunded } from "@/lib/bookings";
+import { cancelBooking, completeBooking, createBooking, hasStarted, markNoShow, markRefunded } from "@/lib/bookings";
 import { one, query } from "@/lib/db";
 import { isUuid, str, token, withMsg } from "@/lib/format";
 import { hasFeature } from "@/lib/plans";
@@ -53,6 +53,9 @@ export async function setBookingStatus(form: FormData) {
   const { m, booking } = await ownBooking(str(form.get("id")));
   const status = str(form.get("status"));
   const path = `/app/bookings/${booking.id}`;
+  if ((status === "completed" || status === "no_show") && !hasStarted(booking)) {
+    redirect(withMsg(path, "error", "This appointment hasn't started yet. Mark it completed or a no-show once it has."));
+  }
   if (status === "completed") await completeBooking(booking, m.account);
   else if (status === "no_show") await markNoShow(booking);
   else redirect(withMsg(path, "error", "Unknown status."));

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Flash, type SearchParams } from "@/components/ui";
-import { cancelBooking } from "@/lib/bookings";
+import { cancelBooking, clientCanChange } from "@/lib/bookings";
 import { one } from "@/lib/db";
 import { withMsg } from "@/lib/format";
 import { formatDateTime } from "@/lib/time";
@@ -20,24 +20,18 @@ async function load(token: string) {
   return account ? { booking, account } : null;
 }
 
-function canSelfCancel(booking: Booking, account: Account): boolean {
-  return new Date(booking.start_time).getTime() - Date.now() >= account.cancel_cutoff_hours * 3600_000;
-}
-
 async function cancelAction(form: FormData) {
   "use server";
   const token = String(form.get("token"));
-  const rebook = form.get("rebook") === "1";
   const data = await load(token);
   if (!data) notFound();
   const { booking, account } = data;
   const path = `/c/${token}`;
   if (!["pending", "confirmed"].includes(booking.status)) redirect(withMsg(path, "error", "This appointment can't be changed."));
-  if (!canSelfCancel(booking, account)) {
+  if (!clientCanChange(booking, account)) {
     redirect(withMsg(path, "error", `Online changes close ${account.cancel_cutoff_hours} hours before the appointment. Please contact ${account.business_name}.`));
   }
   await cancelBooking(booking, "client");
-  if (rebook) redirect(`/book?b=${account.slug}&service=${booking.service_id}`);
   redirect(withMsg(path, "ok", "Your appointment is cancelled."));
 }
 
@@ -49,7 +43,7 @@ export default async function ManageBooking({ params, searchParams }: { params: 
   const { booking, account } = data;
   const active = booking.status === "pending" || booking.status === "confirmed";
   const upcoming = new Date(booking.start_time).getTime() > Date.now();
-  const allowed = canSelfCancel(booking, account);
+  const allowed = clientCanChange(booking, account);
 
   return (
     <main className="wrap narrow">
@@ -67,16 +61,17 @@ export default async function ManageBooking({ params, searchParams }: { params: 
       {active && upcoming && allowed && account.status === "active" && (
         <div className="card">
           {account.cancellation_policy && <p className="small">Cancellation policy: {account.cancellation_policy}</p>}
-          <form action={cancelAction}>
-            <input type="hidden" name="token" value={token} />
-            <input type="hidden" name="rebook" value="1" />
-            <button className="block secondary">Reschedule (pick a new time)</button>
-          </form>
+          <Link
+            className="btn block secondary"
+            href={`/book?${new URLSearchParams({ b: account.slug, service: booking.service_id, reschedule: token })}`}
+          >
+            Reschedule (pick a new time)
+          </Link>
           <form action={cancelAction}>
             <input type="hidden" name="token" value={token} />
             <button className="block danger">Cancel appointment</button>
           </form>
-          <p className="hint">Rescheduling cancels this time first, then lets you pick a new one.</p>
+          <p className="hint">When you reschedule, this time stays booked until you confirm the new one.</p>
         </div>
       )}
       {active && upcoming && !allowed && (

@@ -228,4 +228,18 @@ ALTER TABLE bookings
 ALTER TABLE calendar_connections ADD COLUMN account_email text;
 `,
   },
+  {
+    id: "0006_partner_test_fixes",
+    sql: `
+-- Who closed a booking: client | team | system | reschedule. Older rows stay null.
+ALTER TABLE bookings
+  ADD COLUMN cancelled_by text,
+  ADD COLUMN rescheduled_from uuid REFERENCES bookings(id) ON DELETE SET NULL;
+
+-- Login lockout after repeated wrong passwords.
+ALTER TABLE users
+  ADD COLUMN failed_logins int NOT NULL DEFAULT 0,
+  ADD COLUMN locked_until timestamptz;
+`,
+  },
 ];

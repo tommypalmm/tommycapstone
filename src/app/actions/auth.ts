@@ -2,7 +2,11 @@
 
 import { redirect } from "next/navigation";
 import { endSession, hashPassword, startSession, verifyPassword } from "@/lib/auth";
-import { one, tx } from "@/lib/db";
+import { one, query, tx } from "@/lib/db";
+
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MINUTES = 15;
+const LOCKED_MSG = `Too many wrong passwords. For your security, this login is locked for ${LOCK_MINUTES} minutes. Try again later.`;
 import { str, token, withMsg } from "@/lib/format";
 import { normalizePhone } from "@/lib/phone";
 import { isValidTimeZone } from "@/lib/time";
@@ -54,10 +58,26 @@ export async function signup(form: FormData) {
 export async function login(form: FormData) {
   const email = str(form.get("email")).toLowerCase();
   const password = str(form.get("password"));
-  const user = await one<{ id: string; password_hash: string }>("SELECT id, password_hash FROM users WHERE email = $1", [email]);
+  const user = await one<{ id: string; password_hash: string; locked: boolean }>(
+    "SELECT id, password_hash, coalesce(locked_until > now(), false) AS locked FROM users WHERE email = $1",
+    [email],
+  );
+  if (user?.locked) redirect(withMsg("/login", "error", LOCKED_MSG));
   if (!user || !(await verifyPassword(password, user.password_hash))) {
+    if (user) {
+      // Too many wrong passwords in a row locks the login for a while (counts reset after a lock).
+      const [row] = await query<{ locked: boolean }>(
+        `UPDATE users SET
+           failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END,
+           locked_until = CASE WHEN failed_logins + 1 >= $2 THEN now() + $3 * interval '1 minute' ELSE locked_until END
+         WHERE id = $1 RETURNING coalesce(locked_until > now(), false) AS locked`,
+        [user.id, MAX_FAILED_LOGINS, LOCK_MINUTES],
+      );
+      if (row?.locked) redirect(withMsg("/login", "error", LOCKED_MSG));
+    }
     redirect(withMsg("/login", "error", "That email and password don't match."));
   }
+  await query("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
   const staff = await one("SELECT 1 FROM staff WHERE user_id = $1 AND active", [user.id]);
   if (!staff) redirect(withMsg("/login", "error", "This login has been deactivated. Ask the business owner."));
   await startSession(user.id);

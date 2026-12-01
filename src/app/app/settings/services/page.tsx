@@ -61,6 +61,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Sea
   const services = await query<Service>("SELECT * FROM services WHERE account_id = $1 ORDER BY active DESC, type, name", [
     account.id,
   ]);
+  const noLink = account.deposit_link ? [] : services.filter((s) => s.active && s.requires_deposit && s.deposit_cents > 0);
   return (
     <>
       <p>
@@ -68,6 +69,13 @@ export default async function ServicesPage({ searchParams }: { searchParams: Sea
       </p>
       <h1>Services</h1>
       <Flash sp={sp} />
+      {noLink.length > 0 && (
+        <div className="msg error" role="alert">
+          <strong>Down payments aren&apos;t being collected.</strong> {noLink.map((s) => s.name).join(", ")}{" "}
+          {noLink.length === 1 ? "requires" : "require"} a down payment, but there&apos;s no payment link yet, so clients
+          book without paying. <Link href="/app/settings#down-payments">Add your payment link</Link>.
+        </div>
+      )}
       {services.length === 0 ? (
         <div className="card">
           <Empty title="No services yet.">
@@ -83,7 +91,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Sea
               </span>
               <span className="muted">
                 {s.duration_min} min · {money(s.price_cents)}
-                {s.requires_deposit && s.deposit_cents > 0 && ` · ${money(s.deposit_cents)} down`}
+                {s.requires_deposit && s.deposit_cents > 0 && ` · ${money(s.deposit_cents)} down${account.deposit_link ? "" : " (not collected: no payment link)"}`}
               </span>
             </summary>
             <form action={saveService}>

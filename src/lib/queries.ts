@@ -1,5 +1,6 @@
 import { query } from "./db";
 import { money } from "./format";
+import { formatDateTime } from "./time";
 
 export interface BookingListRow {
   id: string;
@@ -65,12 +66,32 @@ export interface DashboardAlert {
   booking_id: string | null;
 }
 
+/** Who closed the booking, in words: a client cancel, a team cancel, an expired hold, or a move. */
+function cancellationText(b: { cancelled_by: string | null; client: string; service: string; moved_to: Date | null; timezone: string }): string {
+  switch (b.cancelled_by) {
+    case "client":
+      return `${b.client} cancelled ${b.service}`;
+    case "team":
+      return `You cancelled ${b.client}'s ${b.service}`;
+    case "system":
+      return `${b.client}'s ${b.service} was released: the down payment wasn't reported in time`;
+    case "reschedule":
+      return b.moved_to
+        ? `${b.client} moved ${b.service} to ${formatDateTime(new Date(b.moved_to), b.timezone)}`
+        : `${b.client} moved ${b.service}`;
+    default:
+      return `${b.client}'s ${b.service} was cancelled`;
+  }
+}
+
 /** The dashboard's Alerts card: recent cancellations and failed texts, refunds owed, calendar problems. */
 export async function dashboardAlerts(accountId: string): Promise<DashboardAlert[]> {
-  const [cancellations, failedTexts, refundsOwed, calendarProblems] = await Promise.all([
-    query<{ id: string; cancelled_at: Date; client: string; service: string }>(
-      `SELECT b.id, b.cancelled_at, c.name AS client, s.name AS service
+  const [cancellations, failedTexts, refundsOwed, calendarProblems, unpaidDeposits] = await Promise.all([
+    query<{ id: string; cancelled_at: Date; cancelled_by: string | null; client: string; service: string; moved_to: Date | null; timezone: string }>(
+      `SELECT b.id, b.cancelled_at, b.cancelled_by, c.name AS client, s.name AS service, nb.start_time AS moved_to, a.timezone
        FROM bookings b JOIN clients c ON c.id = b.client_id JOIN services s ON s.id = b.service_id
+       JOIN accounts a ON a.id = b.account_id
+       LEFT JOIN bookings nb ON nb.rescheduled_from = b.id AND nb.account_id = b.account_id
        WHERE b.account_id = $1 AND b.cancelled_at > now() - interval '7 days'`,
       [accountId],
     ),
@@ -91,10 +112,21 @@ export async function dashboardAlerts(accountId: string): Promise<DashboardAlert
        WHERE st.account_id = $1 AND cc.sync_state = 'error'`,
       [accountId],
     ),
+    query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM services s JOIN accounts a ON a.id = s.account_id
+       WHERE s.account_id = $1 AND s.active AND s.requires_deposit AND s.deposit_cents > 0
+         AND coalesce(a.deposit_link, '') = ''`,
+      [accountId],
+    ),
   ]);
   const now = new Date();
   const alerts: DashboardAlert[] = [
-    ...cancellations.map((b) => ({ kind: "cancel", text: `${b.client} cancelled ${b.service}`, at: b.cancelled_at, booking_id: b.id })),
+    ...cancellations.map((b) => ({
+      kind: b.cancelled_by === "reschedule" ? "moved" : "cancel",
+      text: cancellationText(b),
+      at: b.cancelled_at,
+      booking_id: b.id,
+    })),
     ...failedTexts.map((j) => ({
       kind: "failed",
       text: `A ${j.kind} text failed to send: ${j.last_error ?? "unknown error"}`,
@@ -113,6 +145,14 @@ export async function dashboardAlerts(accountId: string): Promise<DashboardAlert
       at: now,
       booking_id: null,
     })),
+    ...(unpaidDeposits[0]?.n
+      ? [{
+          kind: "payment",
+          text: `${unpaidDeposits[0].n} service${unpaidDeposits[0].n === 1 ? " requires" : "s require"} a down payment, but you haven't added a payment link, so clients book without paying. Add it in Settings → Down payments.`,
+          at: now,
+          booking_id: null,
+        }]
+      : []),
   ];
   return alerts.sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime()).slice(0, 10);
 }

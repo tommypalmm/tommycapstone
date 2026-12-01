@@ -157,7 +157,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
               <ul className="list">
                 {alerts.map((a, i) => (
                   <li key={i}>
-                    <span className={`tag ${a.kind === "cancel" ? "" : "failed"}`}>{a.kind}</span> {a.text}
+                    <span className={`tag ${a.kind === "cancel" || a.kind === "moved" ? "" : "failed"}`}>{a.kind}</span> {a.text}
+                    {a.kind === "payment" && (
+                      <>
+                        {" "}
+                        <Link href="/app/settings#down-payments">Add a payment link</Link>
+                      </>
+                    )}
                     {a.kind === "refund" && a.booking_id && (
                       <>
                         {" "}

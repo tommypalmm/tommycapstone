@@ -179,7 +179,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         <button className="block">Save policies</button>
       </form>
 
-      <form action={saveDeposits} className="card">
+      <form action={saveDeposits} className="card" id="down-payments">
         <h2 style={{ marginTop: 0 }}>Down payments</h2>
         <p className="muted small">
           Optional. Turn on <strong>Require a down payment</strong> for a service under{" "}

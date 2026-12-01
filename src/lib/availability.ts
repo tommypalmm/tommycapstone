@@ -37,7 +37,7 @@ interface DayContext {
   busy: Map<string, CalendarEvent[]>;
 }
 
-async function loadDay(account: Account, ymd: string, staffFilter?: string): Promise<DayContext> {
+async function loadDay(account: Account, ymd: string, staffFilter?: string, ignoreBookingId?: string): Promise<DayContext> {
   const staff = (
     await query<Staff>("SELECT * FROM staff WHERE account_id = $1 AND active ORDER BY role = 'owner' DESC, created_at", [
       account.id,
@@ -48,8 +48,9 @@ async function loadDay(account: Account, ymd: string, staffFilter?: string): Pro
   const ids = staff.map((s) => s.id);
   const rows = await query<{ staff_id: string; start_time: Date; end_time: Date }>(
     `SELECT staff_id, start_time, end_time FROM bookings
-     WHERE staff_id = ANY($1) AND status <> 'cancelled' AND start_time < $3 AND end_time > $2`,
-    [ids, new Date(from.getTime() - 86400_000), new Date(to.getTime() + 86400_000)],
+     WHERE staff_id = ANY($1) AND status <> 'cancelled' AND start_time < $3 AND end_time > $2
+       AND ($4::uuid IS NULL OR id <> $4::uuid)`,
+    [ids, new Date(from.getTime() - 86400_000), new Date(to.getTime() + 86400_000), ignoreBookingId ?? null],
   );
   const bookings = new Map<string, Interval[]>();
   for (const r of rows) {
@@ -79,11 +80,11 @@ export async function availableSlots(
   account: Account,
   service: Service,
   ymd: string,
-  opts: { selfServe: boolean; staffId?: string },
+  opts: { selfServe: boolean; staffId?: string; ignoreBookingId?: string },
 ): Promise<Slot[]> {
   const interval = account.booking_interval_min;
   if (!interval || interval <= 0) return [];
-  const ctx = await loadDay(account, ymd, opts.staffId);
+  const ctx = await loadDay(account, ymd, opts.staffId, opts.ignoreBookingId);
   const { earliest, latest } = opts.selfServe ? selfServeWindow(account) : { earliest: Date.now(), latest: Infinity };
   const weekday = String(weekdayOfYmd(ymd));
   const durationMs = service.duration_min * 60_000;
@@ -118,10 +119,31 @@ export async function freeStaffAt(
   service: Service,
   ymd: string,
   start: Date,
-  opts: { selfServe: boolean; staffId?: string },
+  opts: { selfServe: boolean; staffId?: string; ignoreBookingId?: string },
 ): Promise<string[]> {
   const slots = await availableSlots(account, service, ymd, opts);
   return slots.find((s) => s.start.getTime() === start.getTime())?.staffIds ?? [];
+}
+
+/**
+ * Whether `start` is one of the shop's start times at all (inside someone's hours, on the
+ * booking interval), ignoring what's booked. Tells "taken" apart from "never offered".
+ */
+export async function onSlotGrid(account: Account, service: Service, start: Date): Promise<boolean> {
+  const interval = account.booking_interval_min;
+  if (!interval || interval <= 0) return false;
+  const ymd = ymdInTz(start, account.timezone);
+  const weekday = String(weekdayOfYmd(ymd));
+  const t = start.getTime();
+  const durationMs = service.duration_min * 60_000;
+  const staff = await query<Staff>("SELECT * FROM staff WHERE account_id = $1 AND active", [account.id]);
+  return staff.some((s) => {
+    const window = hoursFor(s, account)[weekday];
+    if (!window) return false;
+    const open = zonedToUtc(ymd, window[0], account.timezone).getTime();
+    const close = zonedToUtc(ymd, window[1], account.timezone).getTime();
+    return t >= open && t + durationMs <= close && (t - open) % (interval * 60_000) === 0;
+  });
 }
 
 export interface CalendarView {

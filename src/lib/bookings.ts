@@ -1,4 +1,4 @@
-import { freeStaffAt, goLiveIssues, selfServeWindow, staffIsFree } from "./availability";
+import { freeStaffAt, goLiveIssues, onSlotGrid, selfServeWindow, staffIsFree } from "./availability";
 import { CalendarUnavailableError, createCalendarEvent, deleteCalendarEvent } from "./calendar";
 import { isUniqueViolation, one, query, tx, type Querier } from "./db";
 import { appUrl, money, token } from "./format";
@@ -15,6 +15,7 @@ export function consentText(businessName: string): string {
 }
 
 export const SLOT_TAKEN_MSG = "Sorry, that time was just taken by someone else. Please pick another time and try again.";
+export const OFF_GRID_MSG = "That time isn't one of the open times. Please pick a time from the list.";
 
 export type Source = "organic" | "meta" | "referral" | "rebook" | "owner";
 
@@ -63,6 +64,8 @@ interface CreateArgs {
   dog: { name: string; breed?: string; size?: string };
   consent: boolean;
   source: Source;
+  /** Rescheduling: the client's current booking. It stays booked until the new one is final. */
+  reschedule?: Booking;
 }
 
 export type CreateResult = { ok: true; booking: Booking } | { ok: false; error: string; taken?: boolean };
@@ -140,6 +143,7 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
       const free = await freeStaffAt(account, service, ymdInTz(a.start, account.timezone), a.start, {
         selfServe: true,
         staffId: a.staffId,
+        ignoreBookingId: a.reschedule?.id,
       });
       staffId = free[0];
     } else {
@@ -154,21 +158,35 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
     if (e instanceof CalendarUnavailableError) return { ok: false, error: e.message };
     throw e;
   }
-  if (!staffId) return { ok: false, error: SLOT_TAKEN_MSG, taken: true };
+  if (!staffId) {
+    // A hand-edited time outside the hours or off the interval was never offered, so don't say "taken".
+    if (a.selfServe && !(await onSlotGrid(account, service, a.start))) return { ok: false, error: OFF_GRID_MSG, taken: true };
+    return { ok: false, error: SLOT_TAKEN_MSG, taken: true };
+  }
+  if (a.reschedule && new Date(a.reschedule.start_time).getTime() === a.start.getTime()) {
+    return { ok: false, error: "That's your current time. Pick a different one, or keep your appointment as it is.", taken: true };
+  }
   if (a.selfServe && (await collidingConfirm(staffId, a.start))) {
     return { ok: false, error: COLLISION_MSG, taken: true };
   }
 
   const consentAt = a.consent ? new Date() : null;
+  // S4: on the client's own booking form, this booking's box is their current choice, so leaving it
+  // unticked turns texts off for a returning client too. Owner-entered bookings and reschedules (which
+  // show no box) can only add consent, never remove it.
+  const formDecides = a.selfServe && !a.reschedule;
+  // A reported down payment moves with a rescheduled booking instead of being asked for twice.
+  const carriedDeposit = a.reschedule?.deposit_status === "reported_paid" ? a.reschedule.deposit_cents : 0;
   try {
     const booking = await tx(async (q) => {
       const [client] = await q.query<{ id: string }>(
         `INSERT INTO clients (account_id, name, phone_e164, email, sms_consent, sms_consent_at, sms_consent_text)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (account_id, phone_e164) DO UPDATE SET
-           name = EXCLUDED.name,
+           -- Keep the name already on file; a returning client's typing shouldn't rename them.
+           name = clients.name,
            email = COALESCE(EXCLUDED.email, clients.email),
-           sms_consent = clients.sms_consent OR EXCLUDED.sms_consent,
+           sms_consent = CASE WHEN $8 THEN EXCLUDED.sms_consent ELSE clients.sms_consent OR EXCLUDED.sms_consent END,
            sms_consent_at = COALESCE(EXCLUDED.sms_consent_at, clients.sms_consent_at),
            sms_consent_text = COALESCE(EXCLUDED.sms_consent_text, clients.sms_consent_text),
            sms_opted_out_at = CASE WHEN EXCLUDED.sms_consent THEN NULL ELSE clients.sms_opted_out_at END
@@ -181,6 +199,7 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
           a.consent,
           consentAt,
           a.consent ? consentText(account.business_name) : null,
+          formDecides,
         ],
       );
       let [dog] = await q.query<{ id: string }>(
@@ -195,14 +214,18 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
       }
       // An online booking that needs a down payment holds the slot as "pending" until the client
       // pays through the owner's link. Owner/staff bookings are never held.
-      const deposit = a.selfServe && depositApplies(account, service);
+      const deposit = a.selfServe && !carriedDeposit && depositApplies(account, service);
       const [b] = await q.query<Booking>(
         `INSERT INTO bookings (account_id, client_id, dog_id, service_id, staff_id, start_time, end_time, status, source,
-           price_cents, manage_token, deposit_cents, deposit_status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+           price_cents, manage_token, deposit_cents, deposit_status, deposit_reported_at, rescheduled_from)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
         [
           account.id, client.id, dog.id, service.id, staffId, a.start, end, deposit ? "pending" : "confirmed", a.source,
-          service.price_cents, token(), deposit ? service.deposit_cents : 0, deposit ? "awaiting" : null,
+          service.price_cents, token(),
+          deposit ? service.deposit_cents : carriedDeposit,
+          deposit ? "awaiting" : carriedDeposit ? "reported_paid" : null,
+          carriedDeposit ? new Date() : null,
+          a.reschedule?.id ?? null,
         ],
       );
       if (deposit) {
@@ -225,6 +248,8 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
       bookingId: booking.id,
     });
     if (eventId) await query("UPDATE bookings SET external_event_id = $1 WHERE id = $2", [eventId, booking.id]);
+    // The old time is released only now that the new one is booked (or, with a down payment, once it's paid).
+    if (a.reschedule && booking.status === "confirmed") await cancelBooking(a.reschedule, "reschedule", { movedTo: booking });
     // Send the confirmation now instead of waiting for the next cron tick.
     if (jobsRunHere()) after(() => runDueJobs().catch((e) => console.error("[jobs] immediate run failed:", e)));
     return { ok: true, booking };
@@ -253,6 +278,10 @@ export async function confirmDeposit(manageToken: string): Promise<"confirmed" |
     await scheduleConfirmedJobs(q, row);
     return row;
   });
+  if (b?.rescheduled_from) {
+    const old = await one<Booking>("SELECT * FROM bookings WHERE id = $1", [b.rescheduled_from]);
+    if (old) await cancelBooking(old, "reschedule", { movedTo: b });
+  }
   if (b) {
     if (jobsRunHere()) after(() => runDueJobs().catch((e) => console.error("[jobs] immediate run failed:", e)));
     return "confirmed";
@@ -278,17 +307,17 @@ export interface CancelResult {
 
 export async function cancelBooking(
   booking: Booking,
-  by: "client" | "team" | "system",
-  opts: { refunded?: boolean } = {},
+  by: "client" | "team" | "system" | "reschedule",
+  opts: { refunded?: boolean; movedTo?: Booking } = {},
 ): Promise<CancelResult> {
   // A team cancel of a booking with a reported down payment owes the client a refund,
   // which the owner sends from their own payment account (0007).
   const refund = by === "team" && booking.deposit_status === "reported_paid" ? (opts.refunded ? "refunded" : "owed") : null;
   const updated = await one<Booking>(
-    `UPDATE bookings SET status = 'cancelled', cancelled_at = now(), refund_status = $2,
+    `UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancelled_by = $3, refund_status = $2,
        refunded_at = CASE WHEN $2 = 'refunded' THEN now() END
      WHERE id = $1 AND status IN ('pending','confirmed') RETURNING *`,
-    [booking.id, refund],
+    [booking.id, refund, by],
   );
   if (!updated) return { cancelled: false, calendarOk: true, texted: false };
   let texted = false;
@@ -300,7 +329,7 @@ export async function cancelBooking(
   ]);
   const calendarOk = await deleteCalendarEvent(updated.staff_id, updated.external_event_id);
 
-  if (by === "client") {
+  if (by === "client" || by === "reschedule") {
     const account = await one<Account>("SELECT * FROM accounts WHERE id = $1", [booking.account_id]);
     const info = await one<{ client: string; dog: string | null; service: string }>(
       `SELECT c.name AS client, d.name AS dog, s.name AS service FROM bookings b
@@ -309,10 +338,14 @@ export async function cancelBooking(
       [booking.id],
     );
     if (account?.phone && info) {
+      const what = `${info.service}${info.dog ? ` for ${info.dog}` : ""}`;
+      const was = formatDateTime(new Date(booking.start_time), account.timezone);
       await sendSms({
         account,
         to: account.phone,
-        body: `${info.client} cancelled ${info.service}${info.dog ? ` for ${info.dog}` : ""} on ${formatDateTime(new Date(booking.start_time), account.timezone)}. The slot is open again.`,
+        body: opts.movedTo
+          ? `${info.client} moved ${what} from ${was} to ${formatDateTime(new Date(opts.movedTo.start_time), account.timezone)}.`
+          : `${info.client} cancelled ${what} on ${was}. The slot is open again.`,
       });
     }
   }
@@ -366,9 +399,22 @@ export async function markRefunded(booking: Booking): Promise<boolean> {
   return true;
 }
 
+/** Whether the client may still cancel or reschedule online (the owner's cutoff, 0 by default). */
+export function clientCanChange(booking: Booking, account: Account): boolean {
+  return (
+    ["pending", "confirmed"].includes(booking.status) &&
+    new Date(booking.start_time).getTime() - Date.now() >= account.cancel_cutoff_hours * 3600_000
+  );
+}
+
+/** Completed and no-show only make sense once the appointment has started. */
+export function hasStarted(booking: Pick<Booking, "start_time">): boolean {
+  return new Date(booking.start_time).getTime() <= Date.now();
+}
+
 export async function completeBooking(booking: Booking, account: Account) {
   const updated = await one<Booking>(
-    "UPDATE bookings SET status = 'completed' WHERE id = $1 AND status IN ('pending','confirmed','no_show') RETURNING *",
+    "UPDATE bookings SET status = 'completed' WHERE id = $1 AND status IN ('pending','confirmed','no_show') AND start_time <= now() RETURNING *",
     [booking.id],
   );
   if (!updated) return;
@@ -393,9 +439,10 @@ export async function completeBooking(booking: Booking, account: Account) {
 }
 
 export async function markNoShow(booking: Booking) {
-  await query("UPDATE bookings SET status = 'no_show' WHERE id = $1 AND status IN ('pending','confirmed','completed')", [
+  const updated = await one("UPDATE bookings SET status = 'no_show' WHERE id = $1 AND status IN ('pending','confirmed','completed') AND start_time <= now() RETURNING id", [
     booking.id,
   ]);
+  if (!updated) return;
   await query("UPDATE jobs SET status = 'cancelled', done_at = now() WHERE booking_id = $1 AND status = 'pending'", [
     booking.id,
   ]);
