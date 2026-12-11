@@ -209,9 +209,13 @@ export async function servicePath(client, slug, service) {
   return unescape(link[1]);
 }
 
-/** Start-time links the booking page offers for a service (first day with openings unless `date` is given). */
-export async function offeredSlots(client, path, date) {
-  const page = await client.get(date ? `${path}&date=${date}` : path);
+/**
+ * Start-time links the booking page offers for a service, on `date` (default: two days from now).
+ * Not "the first day with openings": in the afternoon that's tomorrow with only one or two times left
+ * past the 24-hour rule, which made tests fail between about 3 and 5 PM. Two days out is always a full day.
+ */
+export async function offeredSlots(client, path, date = shopDate(2)) {
+  const page = await client.get(`${path}&date=${date}`);
   const box = page.html.match(/class="slots">([\s\S]*?)<\/div>/);
   return box ? [...box[1].matchAll(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => ({ path: unescape(m[1]), label: visibleText(m[2]) })) : [];
 }
