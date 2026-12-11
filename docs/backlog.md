@@ -2,8 +2,8 @@
 
 **Source.** Lab 3
 **Status.** Keep current, not historical. This is what we build against.
-**Product context.** Studio OS (working placeholder name) — booking + reminders + reviews +
-rebooking for independent dog trainers and groomers. Availability comes from the owner's own
+**Product context.** PetProOS (named in decision 0005; "Studio OS" was the placeholder) — booking +
+reminders + reviews + rebooking for independent dog trainers and groomers. Availability comes from the owner's own
 calendar; payments run through the owner's Stripe or Square; sold to the owner-operator; scaled via
 Meta ads (later upsell). Flat, feature-based tiers ($29 / $49 / $99) — provisional and config-driven.
 
@@ -86,6 +86,9 @@ so that I stop checking a notebook, a calendar, and my texts.
       appear here. (empty state)
 - [ ] Given a load/connection failure, when data can't be fetched, then an error state shows instead
       of a blank screen. (negative)
+- [ ] Given a client books online, when the booking is confirmed, then the owner gets a text right
+      away; bookings the owner adds themselves don't text them. *(Added Dec 11: owners only heard
+      about a new booking in the 24h reminder. Decision 0009.)*
 
 **Evidence.** Observed at Palmm clients: owners reconcile 3+ tools to see their day. ‹quote: the
 "three places" problem›
@@ -103,6 +106,22 @@ if I agreed.
 
 **Evidence.** Compliance I already follow at Palmm (TCPA / Twilio A2P 10DLC) — required to run the
 SMS features and the Meta funnel legitimately. Logged, observed practice.
+
+**S11 · Owner account security** *(added Dec 11, after the D12 partner test)*
+**Story.** As a pet pro, I want my account protected and tied to a real mobile number, so that
+nobody can guess their way in and my booking alerts actually reach me.
+
+**Acceptance criteria**
+- [ ] Given a signup without a mobile number, when it's submitted, then it's refused.
+- [ ] Given a signup, when the owner enters a wrong text code, then no account is created; the right
+      code creates it and logs them in. (negative)
+- [ ] Given an expired signup, when the owner opens the verify page, then it explains what happened
+      instead of a blank form. (error state)
+- [ ] Given 5 wrong passwords in a row, when the owner tries again, then the login is locked for 15
+      minutes. (negative)
+
+**Why it moved into Must.** The D12 partner test found there was no login lockout at all, and new
+owners could sign up with any phone number, so the "new booking" text could go nowhere. Decision 0009.
 
 ---
 
@@ -213,8 +232,31 @@ pricing). ‹quote: owner on deposits/packages›
 | S2 Auto reminders | S6 Auto review request | S10 Packages & deposits | Marketplace — no evidence |
 | S3 Owner dashboard | S7 Session notes (training) | | %-of-revenue — owners resent it |
 | S4 SMS consent | | | Native app — web is enough |
+| S11 Account security *(added Dec 11)* | | | |
 | | | | S8 Waitlist — cut entirely, not deferred |
 | | | | Apple Calendar — out of scope |
+
+---
+
+## Build status (December 11, final submission)
+
+What actually shipped, so this file matches the code. Tests are in `tests/`; which test covers which
+criterion is in [`test-plan.md`](test-plan.md).
+
+| Story | Status |
+| --- | --- |
+| S1 Self-serve booking | Built. Every criterion has a test except "under 2 minutes" (shown live). |
+| S2 Auto reminders | Built and tested. Cancel cutoff changed to "any time, even inside 24h" (decision 0007). |
+| S3 Owner dashboard | Built and tested, plus calendar view, Google Calendar sync and the instant new-booking text. |
+| S4 SMS consent | Built and tested. |
+| S11 Account security | Built and tested (signup text code, login lockout). |
+| S5 Rebooking nudge | Built, checked by hand only. No criterion tests. |
+| S6 Review request | Built, checked by hand only. No criterion tests. |
+| S7 Session notes | Built, checked by hand only. No criterion tests. |
+| S10 Down payments | Built as the owner's own payment link, reported paid, not verified (decision 0007). Stripe/Square **cut** for this semester. |
+| S9 Meta attribution | Half built: the owner's Meta Pixel on the booking page and `utm_source` saved on each booking. Server-side CAPI **deferred** (decision #12). No criterion tests. |
+| S8 Waitlist | **Cut** (founder decision #25). |
+| Per-owner Twilio numbers | **Deferred.** Every shop texts from one shared number (decision 0009). |
 
 ---
 
