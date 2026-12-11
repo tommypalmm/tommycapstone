@@ -5,16 +5,16 @@ import { query } from "@/lib/db";
 import { str } from "@/lib/format";
 import { handleInbound } from "@/lib/inbound";
 import { formatPhone } from "@/lib/phone";
-import { twilioConfigured } from "@/lib/sms";
+import { fromNumberFor, textingLive } from "@/lib/sms";
 import { formatDateTime } from "@/lib/time";
 
 // Lets you try keyword replies (C, X, STOP, START, anything else) while texting is simulated.
 async function simulateReply(form: FormData) {
   "use server";
   const { account } = await requireMember();
-  if (twilioConfigured() && account.twilio_from_number) return;
+  if (textingLive(account)) return;
   await handleInbound(
-    { From: str(form.get("from")), To: account.twilio_from_number ?? "", Body: str(form.get("body")) },
+    { From: str(form.get("from")), To: fromNumberFor(account) ?? "", Body: str(form.get("body")) },
     account,
   );
   revalidatePath("/app/messages");
@@ -41,7 +41,7 @@ export default async function MessagesPage() {
      WHERE l.account_id = $1 ORDER BY l.created_at DESC LIMIT 200`,
     [account.id],
   );
-  const live = twilioConfigured() && Boolean(account.twilio_from_number);
+  const live = textingLive(account);
   return (
     <>
       <h1>Texts</h1>

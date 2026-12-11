@@ -159,9 +159,12 @@ export class Browser {
   }
 }
 
-/** Signs up a new fake owner in this browser (signing up also logs in). */
-export async function signUpOwner(browser, { business, email, phone = "" }) {
-  return browser.submit("/signup", "Create account", {
+/**
+ * Signs up a new fake owner in this browser (signing up also logs in). Texting is off in checks, so
+ * the verify page shows the code instead of texting it.
+ */
+export async function signUpOwner(browser, { business, email, phone = "(315) 555-0199" }) {
+  await browser.submit("/signup", "Text me a code", {
     business_name: business,
     owner_name: "Test Owner",
     email,
@@ -169,6 +172,10 @@ export async function signUpOwner(browser, { business, email, phone = "" }) {
     password: "check-pass-123",
     timezone: "America/New_York",
   });
+  const verify = await browser.get("/signup/verify");
+  const code = verify.html.match(/Your code is <strong>(\d{6})<\/strong>/)?.[1];
+  if (!code) throw new Error(`no simulated code on /signup/verify:\n${verify.html.slice(0, 2000)}`);
+  return browser.submit("/signup/verify", "Verify and create account", { code });
 }
 
 /** Opens the shop every day 9 AM to 5 PM, hourly start times, no buffer, 24h notice, 60 days out. */

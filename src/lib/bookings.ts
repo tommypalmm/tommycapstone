@@ -30,11 +30,18 @@ export function depositApplies(account: Account, service: Service): boolean {
 type Q = { query: Querier["query"] };
 
 /** Confirmation now, and the 24h reminders for the client and the owner. */
-async function scheduleConfirmedJobs(q: Q, b: Booking) {
+/** `onlineBooking`: the client booked it themselves, so the owner gets a "new booking" text right away. */
+async function scheduleConfirmedJobs(q: Q, b: Booking, onlineBooking: boolean) {
   await q.query(
     "INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at) VALUES ($1, $2, $3, 'confirmation', now()) ON CONFLICT DO NOTHING",
     [b.account_id, b.id, b.client_id],
   );
+  if (onlineBooking) {
+    await q.query(
+      "INSERT INTO jobs (account_id, booking_id, client_id, kind, run_at) VALUES ($1, $2, $3, 'owner_new_booking', now()) ON CONFLICT DO NOTHING",
+      [b.account_id, b.id, b.client_id],
+    );
+  }
   const reminderAt = new Date(new Date(b.start_time).getTime() - 24 * 3600_000);
   if (reminderAt.getTime() > Date.now()) {
     for (const kind of ["reminder", "owner_reminder"]) {
@@ -235,7 +242,7 @@ export async function createBooking(a: CreateArgs): Promise<CreateResult> {
           [account.id, b.id, client.id, DEPOSIT_HOLD_MIN],
         );
       } else {
-        await scheduleConfirmedJobs(q, b);
+        await scheduleConfirmedJobs(q, b, a.selfServe && !a.reschedule); // a move texts the owner "moved" instead
       }
       return b;
     });
@@ -275,7 +282,7 @@ export async function confirmDeposit(manageToken: string): Promise<"confirmed" |
     await q.query("UPDATE jobs SET status = 'cancelled', done_at = now() WHERE booking_id = $1 AND kind = 'deposit_expire' AND status = 'pending'", [
       row.id,
     ]);
-    await scheduleConfirmedJobs(q, row);
+    await scheduleConfirmedJobs(q, row, !row.rescheduled_from); // only online bookings take down payments
     return row;
   });
   if (b?.rescheduled_from) {

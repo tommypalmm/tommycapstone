@@ -242,4 +242,30 @@ ALTER TABLE users
   ADD COLUMN locked_until timestamptz;
 `,
   },
+  {
+    id: "0007_signup_phone_verification",
+    sql: `
+-- Signing up texts a 6-digit code to the owner's mobile; the account is created only once it's
+-- entered (founder decision 0009). Until then the signup waits here. Codes are stored hashed.
+CREATE TABLE pending_signups (
+  token text PRIMARY KEY,                         -- also in the pp_signup cookie
+  email text NOT NULL,
+  password_hash text NOT NULL,
+  business_name text NOT NULL,
+  owner_name text NOT NULL,
+  phone text NOT NULL,                            -- E.164
+  timezone text NOT NULL,
+  code_hash text NOT NULL,
+  simulated_code text,                            -- only when texting is off, so local dev can sign up
+  code_sent_at timestamptz NOT NULL DEFAULT now(),
+  sends int NOT NULL DEFAULT 1,
+  attempts int NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX pending_signups_phone ON pending_signups (phone, created_at);
+
+ALTER TABLE accounts ADD COLUMN phone_verified_at timestamptz;
+`,
+  },
 ];

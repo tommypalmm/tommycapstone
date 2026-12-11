@@ -1,6 +1,7 @@
 import { cancelBooking } from "./bookings";
 import { one, query } from "./db";
 import { appUrl } from "./format";
+import { formatPhone } from "./phone";
 import { sendSms } from "./sms";
 import { formatDateTime } from "./time";
 import type { Account, Booking } from "./types";
@@ -16,7 +17,7 @@ interface JobRow {
   account_id: string;
   booking_id: string | null;
   client_id: string | null;
-  kind: "confirmation" | "reminder" | "owner_reminder" | "deposit_expire" | "rebook" | "review" | "notes_link";
+  kind: "confirmation" | "reminder" | "owner_reminder" | "owner_new_booking" | "deposit_expire" | "rebook" | "review" | "notes_link";
   attempts: number;
 }
 
@@ -71,6 +72,7 @@ function messageFor(job: JobRow, ctx: Ctx, extra: { notesToken?: string }): stri
     case "notes_link":
       return extra.notesToken ? `${biz}: notes and homework from ${dog}'s session: ${base}/n/${extra.notesToken}` : null;
     case "owner_reminder":
+    case "owner_new_booking":
     case "deposit_expire":
       return null; // handled before the client checks in handle()
   }
@@ -89,16 +91,16 @@ async function handle(job: JobRow): Promise<Outcome> {
     await cancelBooking(b, "system");
     return { status: "sent", reason: "Unpaid down-payment hold released" };
   }
-  if (job.kind === "owner_reminder") {
+  if (job.kind === "owner_reminder" || job.kind === "owner_new_booking") {
     if (!booking || booking.status !== "confirmed") return { status: "skipped", reason: "Booking no longer confirmed" };
     if (!account.phone) return { status: "skipped", reason: "No owner mobile in Settings" };
     const when = formatDateTime(new Date(booking.start_time), account.timezone);
-    const res = await sendSms({
-      account,
-      to: account.phone,
-      body: `PetProOS reminder: ${client.name} has ${booking.service}${booking.dog ? ` for ${booking.dog}` : ""} on ${when}.`,
-      jobId: job.id,
-    });
+    const what = `${booking.service}${booking.dog ? ` for ${booking.dog}` : ""} on ${when}`;
+    const body =
+      job.kind === "owner_new_booking"
+        ? `PetProOS: New booking! ${client.name} booked ${what}. Their number: ${formatPhone(client.phone_e164)}. ${appUrl()}/app/bookings/${booking.id}`
+        : `PetProOS reminder: ${client.name} has ${what}.`;
+    const res = await sendSms({ account, to: account.phone, body, jobId: job.id });
     if (res.ok) return { status: "sent" };
     return job.attempts >= MAX_ATTEMPTS ? { status: "failed", reason: res.error! } : { status: "retry", reason: res.error! };
   }

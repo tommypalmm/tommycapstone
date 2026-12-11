@@ -16,7 +16,7 @@ import { query } from "@/lib/db";
 import { appUrl } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { PLANS } from "@/lib/plans";
-import { twilioConfigured } from "@/lib/sms";
+import { textingLive } from "@/lib/sms";
 import type { Service } from "@/lib/types";
 
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
@@ -219,12 +219,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         <h2 style={{ marginTop: 0 }}>Texting &amp; payments</h2>
         <p className="small">
           Texting:{" "}
-          {twilioConfigured() && account.twilio_from_number ? (
+          {textingLive(account) ? (
             <strong>live via Twilio</strong>
           ) : (
             <strong>simulated</strong>
           )}
-          {!(twilioConfigured() && account.twilio_from_number) && (
+          {!textingLive(account) && (
             <span className="muted"> (texts are logged under Texts but not delivered until Twilio is set up)</span>
           )}
         </p>
@@ -236,6 +236,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
           <div>
             <label htmlFor="twilio_from_number">Texting number</label>
             <input id="twilio_from_number" name="twilio_from_number" type="tel" defaultValue={account.twilio_from_number ?? ""} />
+            <div className="hint">Leave blank to text from the shared PetProOS number.</div>
           </div>
         </div>
         <label htmlFor="processor">Client payments processor</label>

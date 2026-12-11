@@ -7,6 +7,7 @@ export interface Account {
   owner_name: string;
   email: string;
   phone: string | null;
+  phone_verified_at: Date | null;
   plan: string;
   status: "active" | "offboarded";
   timezone: string;

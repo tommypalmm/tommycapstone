@@ -21,14 +21,17 @@ export default async function SignupPage({ searchParams }: { searchParams: Searc
         <label htmlFor="email">Email</label>
         <input id="email" name="email" type="email" required autoComplete="email" />
         <label htmlFor="phone">Your mobile number</label>
-        <input id="phone" name="phone" type="tel" autoComplete="tel" placeholder="(315) 555-0100" />
-        <div className="hint">We text you here when a client cancels.</div>
+        <input id="phone" name="phone" type="tel" required autoComplete="tel" placeholder="(315) 555-0100" />
+        <div className="hint">
+          We text a code here to confirm it&apos;s you, then text you when a client books or cancels. Message and data rates may
+          apply.
+        </div>
         <label htmlFor="timezone">Time zone</label>
         <TimeZoneSelect name="timezone" value="America/New_York" />
         <label htmlFor="password">Password</label>
         <input id="password" name="password" type="password" required minLength={8} autoComplete="new-password" />
         <button className="block" type="submit">
-          Create account
+          Text me a code
         </button>
       </form>
       <p className="muted">
