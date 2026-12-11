@@ -11,21 +11,24 @@ not the pet owner.
 
 **Live URL.** https://tommycapstone-livid.vercel.app
 
-## Running this project
+## How to run it
 
-It's a Next.js app (TypeScript). The live version runs on Vercel with a Supabase database.
-On your own laptop it uses a small built-in database instead, so you don't need any accounts
-or keys to try it.
+**What it is:** a booking and reminder app for independent dog groomers and trainers: clients book
+themselves online, everyone gets texts, and the owner sees the day on one dashboard.
 
-### 1. Install first
+On your own computer it uses a small built-in database and simulated texts, so **you don't need any
+accounts or keys** to run it or its tests.
 
-- **Node.js 22 or newer** (built and tested on Node 24). Check with `node -v`.
+### You need
+
+- **Node.js 22 or newer** (built and tested on Node 24), which includes npm. Check with `node -v`.
 - **git**. Check with `git --version`.
-- **Google Chrome**, only for one of the tests. Without it, that test is skipped.
+- **Google Chrome**, only for one test. Without it, that test is skipped and says so.
 
-Everything else installs into the project folder in step 2.
+No outside services are needed locally. The live site also uses Supabase, Twilio and Google, listed
+under Secrets.
 
-### 2. Get the code
+### Get the code and install
 
 ```bash
 git clone https://github.com/tommypalmm/tommycapstone.git
@@ -33,37 +36,28 @@ cd tommycapstone
 npm install
 ```
 
-### 3. Secrets
-
-You don't need any to run it on your laptop. To use real services, copy the example file and
-fill in your own values:
+### Secrets
 
 ```bash
-cp .env.example .env.local
+cp .env.example .env
 ```
 
-[`.env.example`](.env.example) lists every variable name with `YOUR_KEY_HERE` as the value.
-`.env.local` is ignored by git, so your keys never get committed.
+That's all you need locally: every line in `.env.example` is either a safe local value or commented
+out, and a commented-out service is switched off or simulated. `.env` and `.env.local` are ignored by
+git, so keys never get committed. Fill in a value only to use the real service:
 
-| Name | What it's for | Needed locally? |
-|---|---|---|
-| `APP_URL` | The site's address, used in text links. No space or slash at the end. | No (defaults to localhost) |
-| `DATABASE_URL` | Supabase connection string (Transaction pooler, port 6543) | No, the built-in database is used |
-| `CRON_SECRET` | Protects `/api/cron/tick`, which sends reminders | No |
-| `JOB_TICKER` | Set `off` on Vercel, where cron-job.org calls `/api/cron/tick` every minute | No |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Real text messages | No, texts are simulated |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Calendar sync | No, calendar sync is off |
+| Name | What it's for | Where it comes from | Needed locally? |
+|---|---|---|---|
+| `APP_URL` | The site's address, used in text links. No space or slash at the end. | Already set to `http://localhost:3000` | Already set |
+| `CRON_SECRET` | Protects `/api/cron/tick`, which sends reminders | Any long random string you make up | No, the placeholder works |
+| `DATABASE_URL` | Postgres database | Supabase → your project → **Connect** → **Transaction pooler** (port 6543) | No, leave it commented out for the built-in database in `.data/` |
+| `PGLITE_DIR` | Where the built-in database is saved | Optional; defaults to `./.data/pglite` | No |
+| `JOB_TICKER` | Set `off` on Vercel, where cron-job.org calls `/api/cron/tick` every minute | Leave unset locally | No |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Real text messages | Twilio Console → **Account Info** on the home page | No, texts are simulated and shown on the **Texts** page |
+| `TWILIO_FROM_NUMBER` | The number texts are sent from (signup codes, confirmations, owner alerts) | Twilio Console → **Phone Numbers → Active numbers** (must be A2P 10DLC registered) | No |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google Calendar sync | Google Cloud Console → **APIs & Services → Credentials → OAuth client ID** (redirect URI `${APP_URL}/api/google/callback`) | No, calendar sync is off |
 
-For the live site, put the same names in Vercel's environment variables instead.
-
-**Only if you deploy your own copy to Supabase** (skip this on a laptop):
-
-- All businesses share one database. Each row belongs to one account, so one business never sees
-  another's data. You don't set anything up for this.
-- Our Supabase project is in **us-east-2**, so the pooler address in `DATABASE_URL` must use
-  `us-east-2`, not `us-east-1`. Copy it from Supabase → Connect → Transaction pooler.
-
-### 4. Start it
+### Start it
 
 ```bash
 npm run dev
@@ -71,34 +65,42 @@ npm run dev
 
 Then open **http://localhost:3000**. You should see the PetPro OS home page.
 
-**Careful:** if your `.env.local` has a `DATABASE_URL`, `npm run dev` uses the real live
-database. To use the local one instead, start it like this:
+### Try it
 
-```bash
-DATABASE_URL= APP_URL=http://localhost:3000 npm run dev
-```
+The app starts with an empty database, so create a test account (takes about a minute):
 
-The local data is saved in `.data/`. Delete that folder if you want to start over.
+1. Go to **http://localhost:3000/signup**. Use any business name, email and password, for example
+   `test@example.com` / `petpro-test-1`, and any US mobile number, for example `(315) 555-0100`.
+2. Texting is off locally, so nothing is sent: the next page **shows your 6-digit code on screen**.
+   Type it in and you're logged in to the dashboard.
+3. In **Settings → Hours & scheduling**, **tick each day you're open** (times start at 9–5 but the
+   days start unticked), then click **Save hours**.
+4. In **Settings → Services**, add a service, for example "Full groom – Large", 90 minutes.
+5. The booking link now appears on the dashboard. Open it in a private window and book a time at
+   least 24 hours away.
+6. Back in the dashboard you'll see the booking. Every text that would have gone out (confirmation,
+   new-booking alert, reminders) is on the **Texts** page.
 
-To try a booking:
+To log in again later, use the same email and password at http://localhost:3000/login. To start over
+with an empty database, stop the app and delete the `.data/` folder.
 
-1. Sign up at http://localhost:3000/signup.
-2. In **Settings → Hours & scheduling**, **tick the box for each day you're open** (the times
-   start at 9–5 but the days start unticked), then click **Save hours**.
-3. In **Settings → Services**, add a service.
-4. The booking link appears once both are done. Open it in a private window and book.
-
-Texts don't actually send locally. They show up on the **Texts** page.
-
-### 5. Run the tests
+### Run the tests
 
 ```bash
 npm test
 ```
 
 This builds the app and runs everything in `tests/` against throwaway copies with their own empty
-database, never production. It takes about two minutes. Which acceptance criterion each test covers
-is in [docs/test-plan.md](docs/test-plan.md).
+database, so it never touches your data or sends a real text. It takes about two minutes. Which
+acceptance criterion each test covers is in [docs/test-plan.md](docs/test-plan.md).
+
+### Notes for the live deployment (skip locally)
+
+- If a `.env.local` with a real `DATABASE_URL` exists, `npm run dev` uses that live database. To use
+  the local one instead: `DATABASE_URL= APP_URL=http://localhost:3000 npm run dev`.
+- All businesses share one database; every row belongs to one account. Our Supabase project is in
+  **us-east-2**, so the pooler address must use `us-east-2`, not `us-east-1`.
+- On Vercel, put the same names in the project's environment variables.
 
 More detail is in the [PRD](docs/02-prd.md) and [build decisions](docs/decisions/0004-mvp-build-choices.md).
 
